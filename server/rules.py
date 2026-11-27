@@ -179,15 +179,11 @@ def machine_accepted(r, ex):
 # ---------------------------------------------------------------- the data, read from the relational tables
 def load(cur, kev=None, epss=None):
     """Everything the rules need, read once. kev: set of CVE ids; epss: {cve: score}."""
-    cur.execute("SELECT doc FROM assets ORDER BY seq")
-    register = [json.loads(r[0]) for r in cur.fetchall()]
-    cur.execute("SELECT doc FROM risk_acceptances ORDER BY seq")
-    acceptances = [json.loads(r[0]) for r in cur.fetchall()]
-    settings = {}
-    for coll in ("gov_status_settings", "gov_remediation_settings"):
-        cur.execute("SELECT doc FROM records WHERE collection=%s ORDER BY seq LIMIT 1", (coll,))
-        r = cur.fetchone()
-        settings[coll] = json.loads(r[0]) if r else {}
+    return {**load_light(cur), **load_findings(cur, kev, epss)}
+
+
+def load_findings(cur, kev=None, epss=None):
+    """The heavy part (every finding and QID): read again only when findings or the EPSS / KEV data change."""
     cur.execute("SELECT doc FROM vulns")
     qmap = {}
     for (raw,) in cur.fetchall():
@@ -200,8 +196,30 @@ def load(cur, kev=None, epss=None):
         ids = [str(c.get("id") if isinstance(c, dict) else c).upper() for c in (q.get("cves") or [])]
         q["epss"] = max([epss.get(c, 0) for c in ids] or [0])
         q["kev"] = any(c in kev for c in ids)
+    return {"qmap": qmap, "dets": dets}
+
+
+def load_light(cur):
+    """The register, acceptances and settings: small, read again after any change to them."""
+    cur.execute("SELECT doc FROM assets ORDER BY seq")
+    register = [json.loads(r[0]) for r in cur.fetchall()]
+    cur.execute("SELECT doc FROM risk_acceptances ORDER BY seq")
+    acceptances = [json.loads(r[0]) for r in cur.fetchall()]
+    settings = {}
+    for coll in ("gov_status_settings", "gov_remediation_settings"):
+        cur.execute("SELECT doc FROM records WHERE collection=%s ORDER BY seq LIMIT 1", (coll,))
+        r = cur.fetchone()
+        settings[coll] = json.loads(r[0]) if r else {}
+    extra = {}
+    for coll in ("gov_org_settings", "gov_risk_settings", "gov_priority_model", "gov_automox_links", "gov_scan_dates"):
+        cur.execute("SELECT doc FROM records WHERE collection=%s ORDER BY seq LIMIT 1", (coll,))
+        r = cur.fetchone()
+        v = json.loads(r[0]) if r else {}
+        extra[coll] = v if isinstance(v, dict) else {}
     return {"register": register, "acceptances": acceptances, "S": status_settings(settings["gov_status_settings"]),
-            "sla": sla(settings["gov_remediation_settings"]), "qmap": qmap, "dets": dets}
+            "sla": sla(settings["gov_remediation_settings"]), "statusStored": settings["gov_status_settings"] if isinstance(settings["gov_status_settings"], dict) else {},
+            "org": extra["gov_org_settings"], "risk": extra["gov_risk_settings"], "model": extra["gov_priority_model"],
+            "links": extra["gov_automox_links"], "scans": extra["gov_scan_dates"]}
 
 
 def annotate(D, now_ms):

@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -29,8 +30,9 @@ import qualys
 import kev
 import relational
 import rules
+import work
 
-VERSION = "4.45.1"
+VERSION = "4.46.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -445,13 +447,14 @@ def relational_rebuild(request: Request):
 # team's numbers or work list instead of downloading every finding. Not used by the pages yet (stage 4).
 # `at` (epoch ms) fixes the clock for the golden tests; normal callers leave it out.
 
-_QCACHE = {"key": None, "D": None, "ann": {}}
+_QCACHE = {"fkey": None, "F": None, "lkey": None, "L": None, "D": None, "akey": None, "A": None, "ann": {}, "base": {}, "plan": {}, "eval": {}}
 _QLOCK = threading.Lock()
+SETTINGS_COLLS = ("gov_status_settings", "gov_remediation_settings", "gov_org_settings", "gov_risk_settings", "gov_priority_model", "gov_automox_links", "gov_scan_dates")
 
 
 def _q_data(cur):
-    """The data and the rules' answers, read once per change: GEN moves with every write (rel_sync) and rebuild,
-    and the EPSS / KEV tables are checked for new scores. Answers are kept per minute of the clock (overdue moves)."""
+    """v4.46: the data the server's answers use, in two parts so a change re-reads only what it touched: findings and QIDs
+    (heavy; when findings, EPSS or the KEV list change) and the register, acceptances and settings (light)."""
     if not relational.reads_on():
         raise HTTPException(503, "The relational tables are not in use (see /api/admin/relational): no server-side answers until a check passes")
     cur.execute("SELECT COUNT(*), MAX(at) FROM epss_cve")
@@ -462,12 +465,25 @@ def _q_data(cur):
         # v4.45.1: without the CISA KEV list the server cannot tell which findings are known exploited, so its priorities
         # would be lower than the browser's. Say so; the new site then works the old way until the list arrives.
         raise HTTPException(503, "The server does not have the CISA KEV list yet (see /api/kev/status): no server-side answers until it does")
-    key = (relational.GEN, e[0], str(e[1]), k[0] if k else "")
+    cur.execute("SELECT name, revision FROM collections WHERE name IN (%s)" % ",".join(["%s"] * len(SETTINGS_COLLS)), SETTINGS_COLLS)
+    revs = tuple(sorted(cur.fetchall()))
+    fkey = (relational.GEN_FINDINGS, e[0], str(e[1]), k[0])
+    lkey = (relational.GEN_LIGHT, revs)
     with _QLOCK:
-        if _QCACHE["key"] != key:
+        changed = False
+        if _QCACHE["fkey"] != fkey:
+            cur.execute("SELECT cve, doc FROM kev_cve WHERE cve LIKE 'CVE-%%'")
+            kv = {c: json.loads(d) for c, d in cur.fetchall()}
             cur.execute("SELECT k, doc FROM epss_cve WHERE k LIKE 'CVE-%%'")
             ep = {kk: rules.num(json.loads(d).get("epss")) for kk, d in cur.fetchall()}
-            _QCACHE.update({"key": key, "D": rules.load(cur, kev=kev.cves(cur), epss=ep), "ann": {}})
+            F = rules.load_findings(cur, kev=set(kv), epss=ep)
+            F["kevAdded"] = {c: rules.to_ms(v.get("added")) for c, v in kv.items()}
+            F["kevInfo"] = kv
+            _QCACHE.update({"fkey": fkey, "F": F}); changed = True
+        if _QCACHE["lkey"] != lkey:
+            _QCACHE.update({"lkey": lkey, "L": rules.load_light(cur)}); changed = True
+        if changed or _QCACHE["D"] is None:
+            _QCACHE.update({"D": {**_QCACHE["L"], **_QCACHE["F"]}, "ann": {}, "base": {}, "plan": {}, "eval": {}})
         return _QCACHE["D"]
 
 
@@ -484,11 +500,252 @@ def _q_ann(D, now):
         return hit[1]
 
 
+def _q_automox(cur, D):
+    """The Automox data (devices, waiting patches, policies) indexed, and each machine's device, or None without Automox."""
+    if not automox.configured():
+        return None
+    cur.execute("SELECT doc FROM automox WHERE kind='meta' AND k='last'")
+    m = cur.fetchone()
+    if not m:
+        return None
+    akey = (m[0], id(D))
+    with _QLOCK:
+        if _QCACHE["akey"] != akey:
+            A = work.ax_index(json.loads(automox.data_json()))
+            sfx = (D["org"].get("domainSuffixes") if isinstance(D["org"].get("domainSuffixes"), list) else [".local"])
+            A["match"] = work.ax_match(A, [r for r in D["register"] if isinstance(r, dict)], D["links"], sfx)
+            _QCACHE.update({"akey": akey, "A": A})
+        return _QCACHE["A"]
+
+
+def _q_base(D, now, A):
+    """Per finding, once per data change and clock minute: the stored finding with the server's answers, its facts for the
+    models, and its Automox plan. In the browser's order (register order, then each machine's findings as stored)."""
+    slot = now // 60000
+    with _QLOCK:
+        hit = _QCACHE["base"].get(slot)
+        if hit is not None and hit[0] is D:
+            return hit[1]
+    found, reg, ex = _q_ann(D, now)
+    at = {r.get("normalizedName"): i for i, r in enumerate(D["register"]) if isinstance(r, dict)}
+    crown = D["risk"].get("crownJewels") if isinstance(D["risk"].get("crownJewels"), list) else []
+    rows = {}
+    S = D["S"]
+    end = now + (rules.num(D["statusStored"].get("patchPlanDays"), 0) or 7) * rules.DAY
+    org = D["org"]
+    So = {"teams": ["Infrastructure", "Corporate IT", "Network", "Security"], "mainTeam": "Infrastructure", **(org if isinstance(org.get("teams"), list) else {})}   # OrgSettings.BUILTIN + stored
+    main = So.get("mainTeam") or (So["teams"][0] if So.get("teams") else None) or "Unknown"
+    auto = {str(x).lower() for x in (D["statusStored"].get("automoxTeams") or [main])}
+    for f in found:
+        d = {**f["_doc"], **rules.public(f)}
+        r = reg.get(d.get("asset"))
+        q = D["qmap"].get(d["qid"]) or {}
+        F = work.facts(d, r, q, crown, D["kevAdded"])
+        plan = work.plan_classify(A, A["match"], d, r, end, q, str((r or {}).get("owner") or "").lower() in auto, now) if A else None
+        rows[f["k"]] = (d, F, plan)
+    base = {"rows": rows, "order": at, "reg": reg}
+    with _QLOCK:
+        if len(_QCACHE["base"]) > 2:
+            _QCACHE["base"].clear()
+        _QCACHE["base"][slot] = (D, base)
+    return base
+
+
+def _q_model(D, model_json):
+    if model_json:
+        try:
+            m = json.loads(model_json)
+        except ValueError:
+            raise HTTPException(400, "model must be JSON")
+        return work.model_normal(m)
+    return work.model_normal(D["model"])
+
+
+def _q_items(D, base, team, now, M, official=True, asset=""):
+    """(d, F, e, plan) for a team's counted findings under model M, in the browser's order."""
+    found, _, _ = _q_ann(D, now)
+    dets, _ = rules.scope(D, team, now, _q_ann(D, now), official=official)
+    if asset:
+        dets = [x for x in dets if x["asset"] == asset]
+    order = base["order"]
+    dets = sorted(dets, key=lambda x: order.get(x["asset"], 10 ** 9))
+    go_live = rules.to_ms(D["S"].get("goLive"))
+    out = []
+    for x in dets:
+        d, F, plan = base["rows"][x["k"]]
+        out.append((d, F, work.evaluate(d, F, M, now, go_live), plan))
+    return out
+
+
+def _q_ctx(cur, at):
+    now = _q_now(at)
+    D = _q_data(cur)
+    A = _q_automox(cur, D)
+    return now, D, A, _q_base(D, now, A)
+
+
 def _q_now(at):
     try:
         return int(at) if at else rules.now_ms()
     except ValueError:
         raise HTTPException(400, "at must be epoch milliseconds")
+
+
+# ---- v4.46: the new-look site's pages, worked out here (any model, fix families, the Automox plan); the browser only shows them
+def _q_filter(rows, p, kev_only, overdue_only, q):
+    if p not in ("", "ALL"):
+        rows = [g for g in rows if g["p"] <= int(p)]
+    if kev_only:
+        rows = [g for g in rows if g["exploited"]]
+    if overdue_only:
+        rows = [g for g in rows if g["overdue"]]
+    q = (q or "").strip().lower()
+    if q:
+        rows = [g for g in rows if q in g["title"].lower() or any(q in x for x in g["qids"]) or q in str(g["cve"]).lower()
+                or any(q in str(n).lower() for n in g["machines"]) or any(q in m["title"].lower() for m in g.get("members") or [])]
+    return rows
+
+
+@app.get("/api/q/work")
+def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev: int = 0, overdue: int = 0, q: str = "", shown: int = 40, at: str = "", ungrouped: int = 0):
+    """The Work list (and Home, the model page's pyramid): one row per fix for a team under a model, worst first."""
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, base = _q_ctx(cur, at)
+    M = _q_model(D, model)
+    items = _q_items(D, base, team, now, M)
+    plan = {d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None
+    trip = [(d, F, e) for d, F, e, pl in items]
+    G = work.groups(trip, D["qmap"], plan, now, fam=bool(fam))
+    rows = _q_filter(G, p, kev, overdue, q)
+    who = None
+    if A:
+        who = {b: sum(g["ax"][b] for g in rows) for b in ("will", "blocked", "manual", "done")}
+    pyr = {str(n): [0, set()] for n in (1, 2, 3, 4)}
+    up = down = 0
+    for d, F, e in trip:
+        pyr[str(e["p"])][0] += 1
+        pyr[str(e["p"])][1].add(d["asset"])
+        if d.get("p"):
+            if e["p"] < d["p"]:
+                up += 1
+            elif e["p"] > d["p"]:
+                down += 1
+    out = {"team": team, "at": now, "preset": M["preset"], "automox": A is not None,
+           "counts": {str(n): sum(1 for g in G if g["p"] == n) for n in (1, 2, 3, 4)}, "overdueFixes": sum(1 for g in G if g["overdue"]),
+           "totalFixes": len(G), "filtered": len(rows), "rows": [work.row_out(g) for g in rows[:max(0, min(shown, 2000))]],
+           "whoFixes": who, "findings": len(trip), "machines": len({d["asset"] for d, F, e in trip}),
+           "pyramid": {k: [v[0], len(v[1])] for k, v in pyr.items()}, "compare": {"up": up, "down": down, "same": len(trip) - up - down},
+           "overdueFindings": sum(1 for d, F, e in trip if e["due"] and e["due"] < now)}
+    if ungrouped:
+        out["rowsUngrouped"] = len(work.groups(trip, D["qmap"], plan, now, fam=False))
+    return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+def _q_find_group(cur, at, team, key, model, fam=1):
+    now, D, A, base = _q_ctx(cur, at)
+    M = _q_model(D, model)
+    for t in ([team, "ALL"] if team != "ALL" else ["ALL"]):
+        items = _q_items(D, base, t, now, M)
+        plan = {d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None
+        for f in ((1, 0) if fam else (0,)):
+            for g in work.groups([(d, F, e) for d, F, e, pl in items], D["qmap"], plan, now, fam=bool(f)):
+                if g["key"] == key or (not g.get("family") and key in g["qids"]):
+                    return now, D, A, M, g, [(d, F, e, pl) for d, F, e, pl in items if d["qid"] in g["qids"]]
+    return now, D, A, M, None, []
+
+
+@app.get("/api/q/fix")
+def q_fix(key: str, team: str = "ALL", model: str = "", at: str = ""):
+    """How to fix one row of the Work list: the fix (or family), its QID text, and each finding with its machine,
+    priority under the model and what Automox will do."""
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, M, g, items = _q_find_group(cur, at, team, key, model)
+    if not g:
+        return {"found": False}
+    rep = g["newest"]["qid"] if g.get("family") else g["qid"]
+    q = D["qmap"].get(rep) or {}
+    kv = None
+    for cve in q.get("cves") or []:
+        cid = str(cve.get("id") if isinstance(cve, dict) else cve).upper()
+        if cid in D["kevInfo"]:
+            kv = D["kevInfo"][cid]; break
+    reg = {r.get("normalizedName"): r for r in D["register"] if isinstance(r, dict)}
+    rows = []
+    for d, F, e, pl in sorted(items, key=lambda x: (x[2]["p"], x[2]["due"], x[0]["asset"])):
+        r = reg.get(d["asset"]) or {}
+        rows.append({"asset": d["asset"], "qid": d["qid"], "k": d.get("k"), "first": d.get("first"), "age": d.get("age"), "port": d.get("port"), "status": d.get("status"),
+                     "p": e["p"], "word": e["word"], "score": e["score"], "why": e["why"], "pts": e["pts"], "due": e["due"],
+                     "tier": F["tier"], "exposure": F["exposure"], "eol": F["eol"], "ax": pl,
+                     "machine": {"originalName": r.get("originalName"), "owner": r.get("owner"), "service": r.get("service"), "os": r.get("os")}})
+    out = {"found": True, "at": now, "preset": M["preset"], "group": work.row_out(g), "qid": rep, "q": {k: q.get(k) for k in ("qid", "title", "sev", "cvss", "solution", "threat", "cves", "patchReleased", "published", "category", "patchable", "rti")},
+           "kev": kv, "automox": A is not None, "findings": rows}
+    return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/q/machine")
+def q_machine(name: str, model: str = "", at: str = ""):
+    """Everything open on one machine (risk-accepted machines included), its Automox device and which sources see it."""
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, base = _q_ctx(cur, at)
+    M = _q_model(D, model)
+    items = _q_items(D, base, "ALL", now, M, official=False, asset=name)
+    plan = {d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None
+    G = work.groups([(d, F, e) for d, F, e, pl in items], D["qmap"], plan, now, fam=True)
+    r = next((x for x in D["register"] if isinstance(x, dict) and x.get("normalizedName") == name), {"normalizedName": name})
+    dev = None
+    if A:
+        x = A["match"].get(name) or {}
+        dv = x.get("dev")
+        if dv:
+            pend = A["pendBy"].get(str(dv.get("id"))) or []
+            dev = {"lastSeen": dv.get("lastSeen"), "pending": len(pend), "names": [p.get("n", "") + (" " + p.get("v") if p.get("v") else "") for p in pend[:10]],
+                   "needsReboot": bool(dv.get("needsReboot")), "compliant": dv.get("compliant")}
+        dev = dev or {"none": x.get("how") or "no agent"}
+    org = D["org"]
+    So = {"teams": ["Infrastructure", "Corporate IT", "Network", "Security"], "mainTeam": "Infrastructure", **(org if isinstance(org.get("teams"), list) else {})}
+    auto = {str(t).lower() for t in (D["statusStored"].get("automoxTeams") or [So.get("mainTeam") or (So["teams"][0] if So.get("teams") else "Unknown")])}
+    seen = work.missing_for(r, D["scans"], A, A["match"] if A else {}, D["statusStored"], auto, now)
+    out = {"at": now, "preset": M["preset"], "machine": r, "findings": len(items), "rows": [work.row_out(g) for g in G], "automox": A is not None, "device": dev, "seen": seen}
+    return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/q/csv")
+def q_csv(team: str = "ALL", model: str = "", at: str = ""):
+    """The Work list as CSV, one line per finding, in the list's order."""
+    import csv, io
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, base = _q_ctx(cur, at)
+    M = _q_model(D, model)
+    items = _q_items(D, base, team, now, M)
+    plan = {d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None
+    G = work.groups([(d, F, e) for d, F, e, pl in items], D["qmap"], plan, now, fam=True)
+    reg = {r.get("normalizedName"): r for r in D["register"] if isinstance(r, dict)}
+    by = {}
+    for d, F, e, pl in items:
+        by.setdefault(d["qid"], []).append((d, F, e, pl))
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Priority", "Level", "Fix", "QID", "CVE", "Machine", "Team", "Service", "Tier", "Exposure", "Score", "Why", "Due", "Overdue", "Automox"])
+    safe = lambda v: ("'" + v) if isinstance(v, str) and v[:1] in ("=", "+", "-", "@") else v
+    from datetime import datetime, timezone
+    for g in G:
+        for qid in g["qids"]:
+            for d, F, e, pl in by.get(qid, []):
+                r = reg.get(d["asset"]) or {}
+                w.writerow([safe(x) for x in ["P%d" % e["p"], e["word"], g["title"], qid, g["cve"], r.get("originalName") or d["asset"], r.get("owner") or "", r.get("service") or "",
+                            work.tier_label(F["tier"]), F["exposure"], e["score"], "; ".join(e["why"]),
+                            datetime.fromtimestamp(e["due"] / 1000, timezone.utc).strftime("%Y-%m-%d") if e["due"] else "", "yes" if e["due"] and e["due"] < now else "", pl["b"] if pl else ""]])
+    return Response(buf.getvalue(), media_type="text/csv", headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="cyberview-work-list-{re.sub("[^a-z0-9]+", "-", team.lower())}-{M["preset"]}.csv"'})
+
+
+@app.get("/api/q/workvectors")
+def q_workvectors(team: str = "ALL", preset: str = "cyberview", at: str = ""):
+    """For the golden tests: per finding, the model's answer and the Automox plan, one line each."""
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, base = _q_ctx(cur, at)
+    M = work.model_normal({**(D["model"] or {}), "preset": preset})
+    items = _q_items(D, base, team, now, M)
+    return sorted(f"{d['k']}|P{e['p']}|{e['score']}|{int(round(e['due']))}|{e['word']}|{';'.join(e['why'])}|{(pl or {}).get('b', '')}|{(pl or {}).get('why', '')}" for d, F, e, pl in items)
 
 
 @app.get("/api/q/rules")
@@ -555,6 +812,21 @@ def kev_sync(request: Request):
     if not kev.start(current_user(request)):
         return JSONResponse({"error": "A refresh is already running"}, status_code=409)
     return {"started": True}
+
+
+@app.post("/api/admin/automox")
+def admin_automox(request: Request, body: dict = Body(...)):
+    """v4.46: load an Automox data package by hand (administrators; Automox must be set up): the golden tests, or a
+    server that cannot reach Automox. Same shape as /api/automox/data."""
+    u = getattr(request.state, "user", None) or {}
+    if u.get("role") != "admin" and not u.get("open"):
+        return JSONResponse({"error": "Administrators only"}, status_code=403)
+    if not automox.configured():
+        return JSONResponse({"error": "Automox is not set up on this server"}, status_code=400)
+    with conn_ctx() as c, c.cursor() as cur:
+        out = automox.store_package(cur, body, current_user(request))
+        audit(cur, current_user(request), "automox-load", json.dumps(out))
+    return out
 
 
 @app.post("/api/admin/intel")

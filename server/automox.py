@@ -451,6 +451,23 @@ def sync(user, ids):
             "deviceFields": device_fields[:80], "packageFields": package_fields[:80]}
 
 
+def store_package(cur, pkg, user):
+    """v4.46: replace the stored Automox data with a package in the shape data_json() serves (devices, pending, installed,
+    done, policies, meta): for a server without access to Automox, and for the golden tests."""
+    cur.execute("DELETE FROM automox WHERE kind IN ('dev','pend','inst','done')")
+    rows = [("dev", str(d.get("id")), json.dumps(d, separators=(",", ":"))) for d in pkg.get("devices") or [] if isinstance(d, dict)]
+    rows += [("pend", f"{i}", json.dumps(p, separators=(",", ":"))) for i, p in enumerate(pkg.get("pending") or [])]
+    rows += [("inst", f"{i}", json.dumps(p, separators=(",", ":"))) for i, p in enumerate(pkg.get("installed") or [])]
+    rows += [("done", f"{x.get('d')}|{x.get('cve')}"[:80], json.dumps(x, separators=(",", ":"))) for x in pkg.get("done") or [] if isinstance(x, dict)]
+    for i in range(0, len(rows), 1000):
+        cur.executemany("REPLACE INTO automox (kind, k, doc) VALUES (%s,%s,%s)", rows[i:i + 1000])
+    meta = pkg.get("meta") if isinstance(pkg.get("meta"), dict) else {}
+    _put_meta(cur, "last", {**meta, "at": meta.get("at") or now_iso(), "by": user, "loadedByHand": True})
+    _put_meta(cur, "pol", pkg.get("policies") or [])
+    cur.execute("DELETE FROM automox WHERE kind='meta' AND k='err'")
+    return {"devices": len(pkg.get("devices") or []), "pending": len(pkg.get("pending") or [])}
+
+
 def data_json():
     """Everything the page needs, as one JSON string."""
     parts = {"dev": [], "pend": [], "inst": [], "done": []}

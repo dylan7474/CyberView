@@ -252,6 +252,8 @@ REPLACE = {t: q.replace("INSERT INTO", "REPLACE INTO", 1) for t, q in INSERT.ite
 # ---------------------------------------------------------------- stage 2: reads come from these tables once a verified rebuild says they are right
 READY = False        # set by the server after a verified rebuild; cleared if keeping them in step ever fails
 GEN = 0              # bumped after every write kept in step and every rebuild: the server's answers are cached per GEN
+GEN_FINDINGS = 0     # v4.46: bumped when findings or QIDs change (the server re-reads the heavy part only then)
+GEN_LIGHT = 0        # v4.46: bumped when the register or risk acceptances change
 LAST_ERROR = ""
 
 
@@ -355,6 +357,9 @@ def _source(cur, coll):
 # ---------------------------------------------------------------- rebuild (start-up, restore, on request) and verify
 def rebuild(cur):
     """Empty the new tables and fill them from the old storage, inside the caller's transaction (no DDL here)."""
+    global GEN_FINDINGS, GEN_LIGHT
+    GEN_FINDINGS += 1
+    GEN_LIGHT += 1
     t0 = time.time()
     for t in ALL:
         cur.execute(f"DELETE FROM {t}")
@@ -474,11 +479,16 @@ def sync_collection(cur, coll):
     if changed:
         _many(cur, REPLACE[table], changed)
         _put_children(cur, table, [(r[0], docs_by_key[r[0]]) for r in changed])
+    if (gone or changed) and table in ("assets", "risk_acceptances"):
+        global GEN_LIGHT
+        GEN_LIGHT += 1
     return {"table": table, "removed": len(gone), "written": len(changed)}
 
 
 def mirror_vuln_merge(cur, clear, assets, dets, qids):
     """The same change as /api/vuln/merge made to the old tables: dets and qids are [(doc, raw text)]."""
+    global GEN_FINDINGS
+    GEN_FINDINGS += 1
     if clear:
         for t in ("findings", "vuln_cves", "vulns"):
             cur.execute(f"DELETE FROM {t}")
@@ -493,5 +503,7 @@ def mirror_vuln_merge(cur, clear, assets, dets, qids):
 
 
 def mirror_vuln_clear(cur):
+    global GEN_FINDINGS
+    GEN_FINDINGS += 1
     for t in ("findings", "vuln_cves", "vulns"):
         cur.execute(f"DELETE FROM {t}")

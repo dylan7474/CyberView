@@ -120,6 +120,8 @@
             const ft = document.getElementById('drawer-panel').innerText;
             out.fix = /Could not show/.test(ft) ? 'error: ' + ft.slice(0, 200) : /What to do/.test(ft) ? 'ok' : 'no steps';
             out.fixAutomox = /Automox will install|Unblock Automox|Fix by hand|Already installed/.test(ft) ? 'automox steps' : 'no automox steps';
+            // exports must be the full set, never just what the panel shows: the Machine list = every machine of the fix
+            out.machineList = UI._fixCtx.g.machines.size === w.rows[0].machines.size ? 'all ' + w.rows[0].machines.size : `${UI._fixCtx.g.machines.size} of ${w.rows[0].machines.size}`;
             const m = (UI._fixCtx && UI._fixCtx.g && [...UI._fixCtx.g.machines][0]) || '';
             await UI.openMachine(m, true);
             const mt = document.getElementById('drawer-panel').innerText;

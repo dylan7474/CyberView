@@ -1141,7 +1141,7 @@ const UI = {
                 if (!j.found) return { g: null, D: D0 };
                 const g = this.srvRow(j.group);
                 g.machines = new Set(j.findings.map(f => f.asset));
-                g.items = j.findings.map(f => ({ d: { asset: f.asset, qid: f.qid, k: f.k, first: f.first, age: f.age, port: f.port, status: f.status }, e: { p: f.p, word: f.word, score: f.score, why: f.why, due: f.due }, a: f.ax }));
+                g.items = j.findings.map(f => ({ d: { asset: f.asset, qid: f.qid, first: f.first, age: f.age }, e: { p: f.p, word: f.word, score: f.score, why: f.why, due: f.due }, a: f.ax, all: f.axAll || [], n: f.n, qids: f.qids }));     // one per machine
                 return { g, D: D0 };
             }
             this.stale = true; await this.load();             // the server stopped answering: the old way
@@ -1169,8 +1169,10 @@ const UI = {
         const rows = g.items.slice().sort((a, b) => (a.e.p - b.e.p) || (a.e.due - b.e.due) || a.d.asset.localeCompare(b.d.asset)).map(x => ({ x, a: D.lean ? (x.a ? { ...App.axState(x.a), pkgs: x.a.pkgs || [] } : null) : axOf(x.d) }));
         const day = (t) => t ? new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
         // the "who does what" summary, in plain words
-        const cnt = { will: [], later: [], blocked: [], manual: [], done: [] }; rows.forEach(r => { if (r.a) (cnt[r.a.b] || cnt.manual).push(r); });
-        const pkgAll = [...new Set(rows.flatMap(r => r.a ? r.a.pkgs : []))], pkgs = pkgAll.slice(0, 3);
+        const cnt = { will: [], later: [], blocked: [], manual: [], done: [] };
+        if (D.lean) rows.forEach(r => (r.x.all || []).forEach(pl => { const a = { ...App.axState(pl), pkgs: pl.pkgs || [] }; (cnt[a.b] || cnt.manual).push({ x: r.x, a }); }));     // every different state on the machine
+        else rows.forEach(r => { if (r.a) (cnt[r.a.b] || cnt.manual).push(r); });
+        const pkgAll = [...new Set(Object.values(cnt).flat().flatMap(r => r.a ? r.a.pkgs : []))], pkgs = pkgAll.slice(0, 3);
         const nextRun = Math.min(...cnt.will.map(r => r.a.when || Infinity));
         const why = (arr) => [...new Set(arr.map(r => r.a.why))].slice(0, 3).join('; ');
         const n = (arr) => `${fmtNum(new Set(arr.map(r => r.x.d.asset)).size)} machine${new Set(arr.map(r => r.x.d.asset)).size === 1 ? '' : 's'}`;
@@ -1210,11 +1212,11 @@ const UI = {
                 ${q.threat ? `<p class="prose" style="margin:10px 0 0">${esc(plain(q.threat)).slice(0, 1600)}</p>` : ''}
                 ${cves ? `<div style="margin-top:8px">${cves}${(q.cves || []).length > 12 ? `<span class="tiny muted">+${fmtNum(q.cves.length - 12)} more</span>` : ''}</div>` : ''}
                 ${g.family ? `<h3 class="mt">The ${fmtNum(g.members.length)} updates in this family</h3><table class="tbl"><tbody>${g.members.map(m => `<tr><td style="width:1%">${this.pBadge(m.p, m.word)}</td><td class="small">${esc(m.title)}<div class="tiny muted">QID ${esc(m.qid)}${m.released ? ' · released ' + esc(new Date(m.released).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })) : ''}</div></td><td class="mono small" style="text-align:right">${fmtNum(m.machines.size)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
-            <div class="card"><div class="pad"><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(g.machines.size)})</h2><p class="tiny muted" style="margin:4px 0 0">Click a machine for everything open on it. ✎ edits it.</p></div>
+            <div class="card"><div class="pad"><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(g.machines.size)})</h2><p class="tiny muted" style="margin:4px 0 0">Click a machine for everything open on it. ✎ edits it.${D.lean && rows.length > 300 ? ` The first 300 of ${fmtNum(rows.length)}, most urgent first: Machine list downloads them all.` : ''}</p></div>
                 <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Priority</th><th>Automox</th><th class="hide-sm">Found</th></tr></thead><tbody>
-                ${rows.map(({ x, a }) => { const r = D.regMap.get(x.d.asset) || {}, nn = AssetNotes.forFinding(x.d.asset, x.d.qid).length;
+                ${(D.lean ? rows.slice(0, 300) : rows).map(({ x, a }) => { const r = D.regMap.get(x.d.asset) || {}, nn = AssetNotes.forFinding(x.d.asset, x.d.qid).length;
                     const st = !a ? '<span class="muted">–</span>' : `<strong>${{ will: '⟳ will install', later: `${ic('b-clock')} later`, blocked: '⚠ blocked', manual: ic('b-hand') + ' by hand', done: '✓ installed' }[a.b] || esc(a.b)}</strong>${a.when ? ' · ' + esc(day(a.when)) : ''}<div class="tiny muted">${esc(a.why || '')}${a.pkgs.length ? ' · ' + esc(a.pkgs.slice(0, 2).join(', ')) : ''}</div>`;
-                    return `<tr class="click" data-n="${esc(x.d.asset)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(r.originalName || x.d.asset)}</span>${this.pen(x.d.asset)}${nn ? ` <span class="chip" title="Comments on this finding">${ic('b-chat-circle-text')} ${nn}</span>` : ''}<div class="tiny muted">${esc(r.owner || 'Unknown')} · ${esc(r.service || 'Unclassified')} · ${esc(String(r.os || '').slice(0, 40))}${g.family ? ' · QID ' + esc(x.d.qid) : ''}</div></td>
+                    return `<tr class="click" data-n="${esc(x.d.asset)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(r.originalName || x.d.asset)}</span>${this.pen(x.d.asset)}${nn ? ` <span class="chip" title="Comments on this finding">${ic('b-chat-circle-text')} ${nn}</span>` : ''}<div class="tiny muted">${esc(r.owner || 'Unknown')} · ${esc(r.service || 'Unclassified')} · ${esc(String(r.os || '').slice(0, 40))}${x.n > 1 ? ` · ${fmtNum(x.n)} findings` + (g.family ? ' (QID ' + esc(x.qids.join(', ')) + ')' : '') : g.family ? ' · QID ' + esc(x.d.qid) : ''}</div></td>
                         <td>${this.pBadge(x.e.p, x.e.word)}<div class="tiny">${this.dueTxt(x.e.due)}</div></td><td class="small">${st}</td><td class="hide-sm small nowrap">${esc(String(x.d.first || '').slice(0, 10))}<div class="tiny muted">${fmtNum(x.d.age || 0)} d</div></td></tr>`; }).join('')}
                 </tbody></table></div></div>
             </div>`;

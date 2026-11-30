@@ -232,6 +232,7 @@ def _startup():
     redhat.init(conn_ctx, audit)
     epss.init(conn_ctx, audit)
     kev.init(conn_ctx, audit)
+    threading.Thread(target=q_warm_loop, daemon=True).start()     # v4.46: the saved model's lists ready before anyone asks
 
 
 # ------------------------------------------------------------------ users, sessions, roles
@@ -524,7 +525,7 @@ def _q_base(D, now, A):
     slot = now // 60000
     with _QLOCK:
         hit = _QCACHE["base"].get(slot)
-        if hit is not None and hit[0] is D:
+        if hit is not None and hit[0] is D and hit[2] is A:        # v4.46: a new Automox sync makes a new plan too
             return hit[1]
     found, reg, ex = _q_ann(D, now)
     at = {r.get("normalizedName"): i for i, r in enumerate(D["register"]) if isinstance(r, dict)}
@@ -543,11 +544,11 @@ def _q_base(D, now, A):
         F = work.facts(d, r, q, crown, D["kevAdded"])
         plan = work.plan_classify(A, A["match"], d, r, end, q, str((r or {}).get("owner") or "").lower() in auto, now) if A else None
         rows[f["k"]] = (d, F, plan)
-    base = {"rows": rows, "order": at, "reg": reg}
+    base = {"rows": rows, "order": at, "reg": reg, "now": now}
     with _QLOCK:
         if len(_QCACHE["base"]) > 2:
             _QCACHE["base"].clear()
-        _QCACHE["base"][slot] = (D, base)
+        _QCACHE["base"][slot] = (D, base, A)
     return base
 
 
@@ -577,11 +578,128 @@ def _q_items(D, base, team, now, M, official=True, asset=""):
     return out
 
 
+# v4.46 speed at ~190,000 findings: the per-finding facts and Automox plan (_q_base, ~8 s) are worked out once per data change
+# and then kept for up to STALE_MS of clock time, refreshed in the background, so no page waits for the clock to move on.
+# A data change (an edit, a sync, new EPSS/KEV) is still worked out before the next answer. Each team's list under a model
+# (_q_result, ~6 s for every team at that size) is kept too, so filters, search, Show more and the panels reuse it, and
+# the background job (_q_warm) has the saved model's list ready for every team. A test's `at` keeps the exact clock.
+STALE_MS = 5 * 60000
+_QBUILD = threading.Lock()            # one build of the per-finding part at a time (a page waits for it rather than repeating it)
+_QRES = {}                            # (base id, team, model, official, asset) -> result, newest last
+_QREFRESH = {"busy": False, "last": 0.0, "secs": 0.0}
+
+
+def _q_live(D, A):
+    with _QLOCK:
+        b = _QCACHE.get("live")
+    return b[2] if b and b[0] is D and b[1] is A else None
+
+
+def _q_build_live(D, A):
+    with _QBUILD:
+        base = _q_live(D, A)
+        if base is None or rules.now_ms() - base["now"] > STALE_MS:
+            t = time.time()
+            base = _q_base(D, rules.now_ms(), A)
+            _QREFRESH["secs"] = round(time.time() - t, 2)
+            with _QLOCK:
+                _QCACHE["live"] = (D, A, base)
+                # keep only what the new answers use: older clock parts and the lists made from them go (memory at ~190k findings)
+                _QCACHE["base"] = {k: v for k, v in _QCACHE["base"].items() if v[1] is base}
+                _QCACHE["ann"] = {k: v for k, v in _QCACHE["ann"].items() if k == base["now"] // 60000}
+                for k in [k for k, v in _QRES.items() if v[0] is not base]:
+                    del _QRES[k]
+    return base
+
+
+def _q_refresh_later(D, A):
+    with _QLOCK:
+        if _QREFRESH["busy"]:
+            return
+        _QREFRESH["busy"] = True
+
+    def run():
+        try:
+            base = _q_build_live(D, A)
+            _q_warm(D, A, base)
+        except Exception as e:  # never fatal: the next request works it out
+            print("[q] background refresh failed:", e, flush=True)
+        finally:
+            _QREFRESH["busy"] = False
+            _QREFRESH["last"] = time.time()
+    threading.Thread(target=run, daemon=True).start()
+
+
 def _q_ctx(cur, at):
-    now = _q_now(at)
     D = _q_data(cur)
     A = _q_automox(cur, D)
-    return now, D, A, _q_base(D, now, A)
+    if at:
+        now = _q_now(at)
+        return now, D, A, _q_base(D, now, A)
+    base = _q_live(D, A)
+    if base is None:
+        base = _q_build_live(D, A)
+    elif rules.now_ms() - base["now"] > STALE_MS:
+        _q_refresh_later(D, A)            # this answer uses the clock of a few minutes ago; the next one will not
+    return base["now"], D, A, base
+
+
+def _q_result(D, A, base, team, now, M, official=True, asset=""):
+    """A team's findings under model M, with the plan, worked out once and kept while the data and clock part stay the same."""
+    key = (id(base), team, json.dumps(M, sort_keys=True), bool(official), asset)
+    with _QLOCK:
+        hit = _QRES.get(key)
+        if hit is not None and hit[0] is base:
+            _QRES[key] = _QRES.pop(key)
+            return hit[1]
+    items = _q_items(D, base, team, now, M, official=official, asset=asset)
+    R = {"items": items, "trip": [(d, F, e) for d, F, e, pl in items], "plan": ({d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None), "groups": {}}
+    with _QLOCK:
+        _QRES[key] = (base, R)
+        while len(_QRES) > 24:
+            _QRES.pop(next(iter(_QRES)))
+    return R
+
+
+def _q_groups(D, R, now, fam):
+    g = R["groups"].get(bool(fam))
+    if g is None:
+        g = work.groups(R["trip"], D["qmap"], R["plan"], now, fam=bool(fam))
+        R["groups"][bool(fam)] = g
+    return g
+
+
+def _q_teams(D):
+    org = D["org"]
+    t = org.get("teams") if isinstance(org.get("teams"), list) else ["Infrastructure", "Corporate IT", "Network", "Security"]
+    return ["ALL"] + [str(x) for x in t]
+
+
+def _q_warm(D, A, base):
+    """The saved model's list for every team, ready before anyone asks."""
+    M = work.model_normal(D["model"])
+    for team in _q_teams(D):
+        _q_groups(D, _q_result(D, A, base, team, base["now"], M), base["now"], True)
+
+
+def q_warm_loop():
+    """Every 15 s: if the data changed, work out the new answers now rather than when the next page asks."""
+    time.sleep(10)
+    while True:
+        try:
+            if relational.reads_on():
+                with conn_ctx() as c, c.cursor() as cur:
+                    D = _q_data(cur)
+                    A = _q_automox(cur, D)
+                base = _q_live(D, A)
+                if base is None or rules.now_ms() - base["now"] > STALE_MS:
+                    base = _q_build_live(D, A)
+                _q_warm(D, A, base)
+        except HTTPException:
+            pass                                # no KEV list yet, or the tables are not in use: nothing to answer
+        except Exception as e:
+            print("[q] warm-up failed:", e, flush=True)
+        time.sleep(15)
 
 
 def _q_now(at):
@@ -612,32 +730,35 @@ def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev
     with conn_ctx() as c, c.cursor() as cur:
         now, D, A, base = _q_ctx(cur, at)
     M = _q_model(D, model)
-    items = _q_items(D, base, team, now, M)
-    plan = {d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None
-    trip = [(d, F, e) for d, F, e, pl in items]
-    G = work.groups(trip, D["qmap"], plan, now, fam=bool(fam))
+    R = _q_result(D, A, base, team, now, M)
+    trip = R["trip"]
+    G = _q_groups(D, R, now, fam)
     rows = _q_filter(G, p, kev, overdue, q)
     who = None
     if A:
         who = {b: sum(g["ax"][b] for g in rows) for b in ("will", "blocked", "manual", "done")}
-    pyr = {str(n): [0, set()] for n in (1, 2, 3, 4)}
-    up = down = 0
-    for d, F, e in trip:
-        pyr[str(e["p"])][0] += 1
-        pyr[str(e["p"])][1].add(d["asset"])
-        if d.get("p"):
-            if e["p"] < d["p"]:
-                up += 1
-            elif e["p"] > d["p"]:
-                down += 1
+    st = R.get("stats")
+    if st is None:
+        pyr = {str(n): [0, set()] for n in (1, 2, 3, 4)}
+        up = down = od = 0
+        for d, F, e in trip:
+            pyr[str(e["p"])][0] += 1
+            pyr[str(e["p"])][1].add(d["asset"])
+            if d.get("p"):
+                if e["p"] < d["p"]:
+                    up += 1
+                elif e["p"] > d["p"]:
+                    down += 1
+            if e["due"] and e["due"] < now:
+                od += 1
+        st = R["stats"] = {"pyramid": {k: [v[0], len(v[1])] for k, v in pyr.items()}, "compare": {"up": up, "down": down, "same": len(trip) - up - down},
+                           "overdueFindings": od, "machines": len({d["asset"] for d, F, e in trip})}
     out = {"team": team, "at": now, "preset": M["preset"], "automox": A is not None,
            "counts": {str(n): sum(1 for g in G if g["p"] == n) for n in (1, 2, 3, 4)}, "overdueFixes": sum(1 for g in G if g["overdue"]),
            "totalFixes": len(G), "filtered": len(rows), "rows": [work.row_out(g) for g in rows[:max(0, min(shown, 2000))]],
-           "whoFixes": who, "findings": len(trip), "machines": len({d["asset"] for d, F, e in trip}),
-           "pyramid": {k: [v[0], len(v[1])] for k, v in pyr.items()}, "compare": {"up": up, "down": down, "same": len(trip) - up - down},
-           "overdueFindings": sum(1 for d, F, e in trip if e["due"] and e["due"] < now)}
+           "whoFixes": who, "findings": len(trip), **st}
     if ungrouped:
-        out["rowsUngrouped"] = len(work.groups(trip, D["qmap"], plan, now, fam=False))
+        out["rowsUngrouped"] = len(_q_groups(D, R, now, False))
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
@@ -645,12 +766,12 @@ def _q_find_group(cur, at, team, key, model, fam=1):
     now, D, A, base = _q_ctx(cur, at)
     M = _q_model(D, model)
     for t in ([team, "ALL"] if team != "ALL" else ["ALL"]):
-        items = _q_items(D, base, t, now, M)
-        plan = {d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None
+        R = _q_result(D, A, base, t, now, M)
         for f in ((1, 0) if fam else (0,)):
-            for g in work.groups([(d, F, e) for d, F, e, pl in items], D["qmap"], plan, now, fam=bool(f)):
+            for g in _q_groups(D, R, now, f):
                 if g["key"] == key or (not g.get("family") and key in g["qids"]):
-                    return now, D, A, M, g, [(d, F, e, pl) for d, F, e, pl in items if d["qid"] in g["qids"]]
+                    qs = set(g["qids"])
+                    return now, D, A, M, g, [x for x in R["items"] if x[0]["qid"] in qs]
     return now, D, A, M, None, []
 
 
@@ -670,13 +791,32 @@ def q_fix(key: str, team: str = "ALL", model: str = "", at: str = ""):
         if cid in D["kevInfo"]:
             kv = D["kevInfo"][cid]; break
     reg = {r.get("normalizedName"): r for r in D["register"] if isinstance(r, dict)}
+    # v4.46: one row per machine (its most urgent finding, how many it has, every different Automox state), not per finding:
+    # a common update can sit on thousands of findings, and the panel only needs the machines
+    per = {}
+    for d, F, e, pl in items:
+        m = per.get(d["asset"])
+        if m is None:
+            r = reg.get(d["asset"]) or {}
+            m = per[d["asset"]] = {"asset": d["asset"], "n": 0, "qids": set(), "age": 0, "first": d.get("first"), "best": None, "ax": {},
+                                   "tier": F["tier"], "exposure": F["exposure"], "eol": F["eol"],
+                                   "machine": {"originalName": r.get("originalName"), "owner": r.get("owner"), "service": r.get("service"), "os": r.get("os")}}
+        m["n"] += 1
+        m["qids"].add(d["qid"])
+        m["age"] = max(m["age"], d.get("age") or 0)
+        if str(d.get("first") or "") < str(m["first"] or "~"):
+            m["first"] = d.get("first")
+        b = m["best"]
+        if b is None or (e["p"], e["due"] or 0) < (b[1]["p"], b[1]["due"] or 0):
+            m["best"] = (d, e, pl)
+        if pl:
+            m["ax"].setdefault(json.dumps([pl.get("b"), pl.get("why"), pl.get("when"), pl.get("pkgs")], sort_keys=True), pl)
     rows = []
-    for d, F, e, pl in sorted(items, key=lambda x: (x[2]["p"], x[2]["due"], x[0]["asset"])):
-        r = reg.get(d["asset"]) or {}
-        rows.append({"asset": d["asset"], "qid": d["qid"], "k": d.get("k"), "first": d.get("first"), "age": d.get("age"), "port": d.get("port"), "status": d.get("status"),
-                     "p": e["p"], "word": e["word"], "score": e["score"], "why": e["why"], "pts": e["pts"], "due": e["due"],
-                     "tier": F["tier"], "exposure": F["exposure"], "eol": F["eol"], "ax": pl,
-                     "machine": {"originalName": r.get("originalName"), "owner": r.get("owner"), "service": r.get("service"), "os": r.get("os")}})
+    for m in per.values():
+        d, e, pl = m.pop("best")
+        rows.append({**m, "qid": d["qid"], "qids": sorted(m["qids"]), "p": e["p"], "word": e["word"], "score": e["score"], "why": e["why"], "pts": e["pts"], "due": e["due"],
+                     "ax": pl, "axAll": list(m["ax"].values())})
+    rows.sort(key=lambda x: (x["p"], x["due"] or 0, x["asset"]))
     out = {"found": True, "at": now, "preset": M["preset"], "group": work.row_out(g), "qid": rep, "q": {k: q.get(k) for k in ("qid", "title", "sev", "cvss", "solution", "threat", "cves", "patchReleased", "published", "category", "patchable", "rti")},
            "kev": kv, "automox": A is not None, "findings": rows}
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})

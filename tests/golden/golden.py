@@ -326,8 +326,8 @@ async def server(url, update, user, password):
         print(f"  {'PASS' if views_ok else 'FAIL'} every page of the new site drew from them: {', '.join(k + ' ' + v for k, v in L['views'].items())}; pyramid {'drawn' if 'P1' in L.get('pyramid', '') else 'missing'}")
         same_t = all(str(v).startswith("same") for v in L["teams"].values())
         print(f"  {'PASS' if same_t else 'FAIL'} the Work list from the server = the one worked out in the browser: {', '.join(t + ' ' + str(v) for t, v in L['teams'].items())}")
-        panels = L.get("fix") == "ok" and L.get("fixAutomox") == "automox steps" and L.get("machine") == "ok"
-        print(f"  {'PASS' if panels else 'FAIL'} the How to fix and machine panels from the server (fix {L.get('fix')}, {L.get('fixAutomox')}, machine {L.get('machine')})")
+        panels = L.get("fix") == "ok" and L.get("fixAutomox") == "automox steps" and L.get("machine") == "ok" and str(L.get("machineList")).startswith("all")
+        print(f"  {'PASS' if panels else 'FAIL'} the How to fix and machine panels from the server (fix {L.get('fix')}, {L.get('fixAutomox')}, machine {L.get('machine')}; Machine list export {L.get('machineList')} machines)")
         csv_ok = L.get("csvLines") == L.get("findings")
         print(f"  {'PASS' if csv_ok else 'FAIL'} the CSV from the server has one line per finding ({L.get('csvLines')} of {L.get('findings')})")
         ok &= bool(lean_ok and views_ok and same_t and panels and csv_ok)

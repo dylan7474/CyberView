@@ -32,7 +32,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.46.2"
+VERSION = "4.46.3"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -624,6 +624,29 @@ _QRES = {}                            # (base id, team, model, official, asset) 
 _QREFRESH = {"busy": False, "last": 0.0, "secs": 0.0, "why": "", "at": ""}
 
 
+# v4.46.3: bulk changes arrive in pieces (an EPSS download writes ~250 batches over minutes; applying a Qualys sync merges
+# its findings in chunks). Rebuilding after each piece is wasted work, so for findings, EPSS, KEV and Automox the server
+# waits until the data has stopped changing for SETTLE_S (and until a running EPSS download has finished). A person's
+# edit (machines, risk acceptances, settings) is worked out at once. Pages are answered meanwhile, marked updating.
+SETTLE_S = 20
+_QSEEN = {"keys": None, "at": 0.0}
+BULK_KEYS = ("findings", "epss", "kev", "automox")
+
+
+def _q_due(old, new):
+    """Whether to rebuild now for this change (else wait for the bulk change to settle)."""
+    now = time.time()
+    with _QLOCK:
+        if _QSEEN["keys"] != new:
+            _QSEEN.update({"keys": new, "at": now})
+        settled = now - _QSEEN["at"] >= SETTLE_S
+    if any(old.get(k) != new.get(k) for k in new if k not in BULK_KEYS):
+        return True                                   # someone changed something: show it as soon as possible
+    if epss._job.get("running"):
+        return False                                  # the EPSS download is still writing scores
+    return settled
+
+
 def _q_why(old, new):
     return ", ".join(KEY_WORDS[k] for k in KEY_WORDS if old.get(k) != new.get(k)) or "the clock moved on"
 
@@ -693,7 +716,8 @@ def _q_ctx(cur, at):
         live = _q_build_live("the first request since start-up")       # nothing to show yet: this one waits, once
         return live["base"]["now"], live["D"], live["A"], live["base"], False
     if live["keys"] != keys:
-        _q_later(_q_why(live["keys"], keys))
+        if _q_due(live["keys"], keys):
+            _q_later(_q_why(live["keys"], keys))
         return live["base"]["now"], live["D"], live["A"], live["base"], True
     if rules.now_ms() - live["base"]["now"] > STALE_MS:
         _q_later("the clock moved on")
@@ -739,7 +763,7 @@ def _q_warm(D, A, base):
 
 
 def q_warm_loop():
-    """Every 15 s: if the data changed (or the clock part is old), work out the new answers before a page asks."""
+    """Every 5 s: if the data changed (or the clock part is old), work out the new answers before a page asks."""
     time.sleep(3)
     while True:
         try:
@@ -751,14 +775,15 @@ def q_warm_loop():
                 if live is None:
                     _q_build_live("start-up")
                 elif live["keys"] != keys:
-                    _q_build_live(_q_why(live["keys"], keys))
+                    if _q_due(live["keys"], keys):
+                        _q_build_live(_q_why(live["keys"], keys))
                 elif rules.now_ms() - live["base"]["now"] > STALE_MS:
                     _q_build_live("the clock moved on")
         except HTTPException:
             pass                                # no KEV list yet, or the tables are not in use: nothing to answer
         except Exception as e:
             print("[q] warm-up failed:", e, flush=True)
-        time.sleep(15)
+        time.sleep(5)
 
 
 def _q_now(at):

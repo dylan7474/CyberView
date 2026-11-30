@@ -347,7 +347,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.45.1"></script>
+<script src="app.js?v=4.46.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -582,6 +582,13 @@ const UI = {
         return this.data;
     },
     async build(team) {
+        // v4.46: on the server, the server works out every page (any model, fix families, the Automox plan) and sends only
+        // what is on screen; the browser holds no findings at all. forceFull = the v4.45 way (the golden tests compare both).
+        if (StorageService.mode === 'server' && !this.forceFull && this.q.state !== 'off') {
+            const w = await this.qWork({ team, shown: 0 });
+            if (w) return { team, lean: true, source: 'server', regMap: new Map(StorageService.peek(StorageService.KEYS.ASSET_REGISTER).map(x => [x.normalizedName, x])),
+                vd: { qmap: await this.qidMap() }, plan: w.automox || null, at: Date.now() };
+        }
         // v4.45 (database stage 4): on the server, only this team's findings, with the server's priorities and due dates
         const srv = await this.serverFindings({ team });
         const sd = srv ? { dets: srv.dets, regMap: srv.regMap, vd: { qmap: srv.qmap }, hidden: {}, source: 'server', total: srv.total }
@@ -622,6 +629,30 @@ const UI = {
         return m;
     },
     qGen: 0,
+    // ---- v4.46: the server's pages (/api/q/work, /fix, /machine, /csv). null = the server cannot answer (the page then works the old way)
+    forceFull: false,
+    _wc: null,
+    async qGet(path) {
+        try {
+            const r = await fetch(path, { cache: 'no-store' });
+            if (r.status === 404) { this.q.state = 'off'; return null; }
+            if (!r.ok) { this.q.state = 'unavailable'; this.q.reason = await r.json().then(j => j.detail || j.error || '').catch(() => ''); return null; }
+            this.q.state = 'on';
+            return await r.json();
+        } catch (e) { console.warn('[new] server pages', e); this.q.state = 'unavailable'; return null; }
+    },
+    modelQ(M = this.saved) { return JSON.stringify({ preset: M.preset, days: M.days, custom: M.custom, epssCut: M.epssCut }); },
+    async qWork({ team = this.team, model = this.saved, fam = this.work.fam !== false, p = 'ALL', kev = false, overdue = false, q = '', shown = 40 } = {}) {
+        const u = 'api/q/work?' + new URLSearchParams({ team, model: this.modelQ(model), fam: fam ? 1 : 0, p, kev: kev ? 1 : 0, overdue: overdue ? 1 : 0, q, shown });
+        if (this._wc && this._wc.u === u && this._wc.gen === this.qGen && Date.now() - this._wc.at < 30000) return this._wc.v;      // one answer per draw
+        const j = await this.qGet(u);
+        if (!j) return null;
+        const v = { ...j, rows: j.rows.map(o => this.srvRow(o)) };
+        this._wc = { u, gen: this.qGen, at: Date.now(), v };
+        return v;
+    },
+    // a row from the server in the shape the page draws (machine counts stand in for the browser's sets)
+    srvRow(o) { return { ...o, machines: { size: o.machines }, members: o.members ? o.members.map(m => ({ ...m, machines: { size: m.machines } })) : undefined }; },
     // the Automox plan for these findings (the classic Patch Plan's own rules, finding by finding)
     async planFor(dets, regMap, qmap) {
         if (!Demo.api()) return null;
@@ -698,7 +729,15 @@ const UI = {
         const D = await this.load(), rows = await app.healthRows(), M = this.M, P = PriorityModel.preset(M.preset);
         const bad = rows.filter(r => r.warn).length, live = StorageService.live().filter(r => this.team === 'ALL' || r.owner === this.team || !r.owner || r.owner === 'Unknown');
         const gaps = this.gaps();
-        const sc = this.scored(), groups = this.groups(sc), p1 = groups.filter(g => g.p === 1), od = groups.filter(g => g.overdue).length;
+        let p1n, nFix, nMach, od, top;
+        if (D.lean) {
+            const w = await this.qWork({ shown: 5 });
+            if (!w) { this.stale = true; return this.vHome(); }          // the server stopped answering: the old way
+            p1n = w.counts['1']; nFix = w.totalFixes; nMach = w.machines; od = w.overdueFixes; top = w.rows;
+        } else {
+            const groups = this.groups(this.scored());
+            p1n = groups.filter(g => g.p === 1).length; nFix = groups.length; nMach = new Set(D.dets.map(d => d.asset)).size; od = groups.filter(g => g.overdue).length; top = groups.slice(0, 5);
+        }
         const teamTxt = this.team === 'ALL' ? 'all teams' : this.team;
         this._overdue = od;
         const tile = (n, corner, val, d, extra = '') => { const [v, , l, , icn] = UI.STEPS[n - 1];
@@ -711,9 +750,9 @@ const UI = {
                 ${tile(1, corner(bad, bad + ' sources to check', !bad), bad ? `<span class="st warn">⚠ ${bad} source${bad === 1 ? '' : 's'} to check</span>` : '<span class="st ok">✓ All sources fresh</span>', `${fmtNum(rows.length)} sources: Qualys, Automox, end-of-life dates, EPSS, Red Hat`)}
                 ${tile(2, corner(gaps.total, gaps.total + ' machines to put right', !gaps.total), gaps.total ? `<span class="st warn">⚠ ${fmtNum(gaps.total)} to put right</span>` : '<span class="st ok">✓ Nothing to put right</span>', `${fmtNum(gaps.queue.length)} waiting for review · ${fmtNum(gaps.noteam.length)} without a team · ${fmtNum(gaps.notier.length)} without a tier · ${fmtNum(gaps.unseen.length)} not seen lately`)}
                 ${tile(3, '', `<strong>${esc(P.name)}</strong>`, esc(P.tag) + (M.preset === 'cyberview' ? ' · the same priorities as the classic site' : ''))}
-                ${tile(4, corner(p1.length, p1.length + ' P1 fixes', !p1.length), `<strong>${fmtNum(p1.length)} P1 fix${p1.length === 1 ? '' : 'es'}</strong>`, `${fmtNum(groups.length)} fixes on ${fmtNum(new Set(D.dets.map(d => d.asset)).size)} machines${od ? ` · <strong>✖ ${fmtNum(od)} overdue</strong>` : ''}`, sp)}
+                ${tile(4, corner(p1n, p1n + ' P1 fixes', !p1n), `<strong>${fmtNum(p1n)} P1 fix${p1n === 1 ? '' : 'es'}</strong>`, `${fmtNum(nFix)} fixes on ${fmtNum(nMach)} machines${od ? ` · <strong>✖ ${fmtNum(od)} overdue</strong>` : ''}`, sp)}
             </div>
-            <div class="card pad mt"><h2>Today for ${esc(teamTxt)}</h2>${this.topList(groups.slice(0, 5))}
+            <div class="card pad mt"><h2>Today for ${esc(teamTxt)}</h2>${this.topList(top)}
                 <div class="mt"><button class="btn" onclick="UI.go('work')">See the whole list ${ic('b-arrow-right')}</button></div></div>`;
     },
     topList(groups) {
@@ -924,21 +963,42 @@ const UI = {
     },
     setDays(p, v) { const n = parseInt(v); if (n > 0 && n <= 3650) { this.M.days[this.M.preset][p] = n; this.liveModel(); } },
     liveModel() {
+        if (this.data && this.data.lean) {
+            clearTimeout(this._lm);
+            const st = document.getElementById('m-state');
+            if (st) st.innerHTML = this.dirty() ? '<span class="st warn">● Not saved</span>' : `<span class="st ok">✓ Saved${this.saved.savedBy ? ' by ' + esc(this.saved.savedBy) : ''}</span>`;
+            const seq = (this._lmSeq = (this._lmSeq || 0) + 1);
+            this._lm = setTimeout(async () => {
+                const w = await this.qWork({ model: this.M, shown: 8 });
+                if (seq !== this._lmSeq) return;
+                const pyr = document.getElementById('m-pyr'); if (!pyr) return;
+                if (!w) { pyr.innerHTML = '<p class="empty">The server could not work it out just now.</p>'; return; }
+                this.paintPyr(w.pyramid, w.findings, w.compare, w.rows);
+            }, 200);
+            return;
+        }
         cancelAnimationFrame(this._raf);
         this._raf = requestAnimationFrame(() => {
             const pyr = document.getElementById('m-pyr'); if (!pyr || !this.data) return;
             const sc = this.scored(), cnt = { 1: [0, new Set()], 2: [0, new Set()], 3: [0, new Set()], 4: [0, new Set()] };
             let up = 0, down = 0;
             sc.forEach(x => { cnt[x.e.p][0]++; cnt[x.e.p][1].add(x.d.asset); if (x.d.p) { if (x.e.p < x.d.p) up++; else if (x.e.p > x.d.p) down++; } });
-            const P = PriorityModel.preset(this.M.preset), max = Math.max(1, ...[1, 2, 3, 4].map(p => cnt[p][0])), total = sc.length || 1;
-            pyr.innerHTML = [1, 2, 3, 4].map((p, i) => `<div class="lvl p${p}" style="width:${Math.round(42 + i * 19)}%"><span><span aria-hidden="true">${PriorityModel.SHAPE[p]}</span> <b>P${p}</b> ${P.words[p] === 'P' + p ? esc(PriorityModel.LEVEL[p]) : esc(P.words[p])}</span><span class="mono"><b>${fmtNum(cnt[p][0])}</b> · ${fmtNum(cnt[p][1].size)} <span class="tiny">(${Math.round(cnt[p][0] * 100 / total)}%)</span></span></div>`).join('');
-            const cmp = document.getElementById('m-cmp');
-            if (cmp) cmp.innerHTML = this.M.preset === 'cyberview' ? 'Exactly the classic site\'s priorities.' : `Compared with the classic site's priorities: <strong>${fmtNum(up)} findings move up</strong>, <strong>${fmtNum(down)} move down</strong>, ${fmtNum(sc.length - up - down)} stay the same.`;
-            const top = document.getElementById('m-top');
-            if (top) top.innerHTML = this.topList(this.groups(sc).slice(0, 8));
+            this.paintPyr(Object.fromEntries([1, 2, 3, 4].map(p => [p, [cnt[p][0], cnt[p][1].size]])), sc.length, { up, down, same: sc.length - up - down }, this.groups(sc).slice(0, 8));
             const st = document.getElementById('m-state');
             if (st) st.innerHTML = this.dirty() ? '<span class="st warn">● Not saved</span>' : `<span class="st ok">✓ Saved${this.saved.savedBy ? ' by ' + esc(this.saved.savedBy) : ''}</span>`;
         });
+    },
+    // the pyramid, the comparison with the classic priorities and the top of the list: cnt = {p: [findings, machines]}
+    paintPyr(cnt, n, cmpN, top8) {
+        const pyr = document.getElementById('m-pyr'); if (!pyr) return;
+        const P = PriorityModel.preset(this.M.preset), total = n || 1;
+        {
+            pyr.innerHTML = [1, 2, 3, 4].map((p, i) => `<div class="lvl p${p}" style="width:${Math.round(42 + i * 19)}%"><span><span aria-hidden="true">${PriorityModel.SHAPE[p]}</span> <b>P${p}</b> ${P.words[p] === 'P' + p ? esc(PriorityModel.LEVEL[p]) : esc(P.words[p])}</span><span class="mono"><b>${fmtNum(cnt[p][0])}</b> · ${fmtNum(cnt[p][1])} <span class="tiny">(${Math.round(cnt[p][0] * 100 / total)}%)</span></span></div>`).join('');
+            const cmp = document.getElementById('m-cmp');
+            if (cmp) cmp.innerHTML = this.M.preset === 'cyberview' ? 'Exactly the classic site\'s priorities.' : `Compared with the classic site's priorities: <strong>${fmtNum(cmpN.up)} findings move up</strong>, <strong>${fmtNum(cmpN.down)} move down</strong>, ${fmtNum(cmpN.same)} stay the same.`;
+            const top = document.getElementById('m-top');
+            if (top) top.innerHTML = this.topList(top8);
+        }
     },
 
     // ---------- Step 4: the work list, one row per fix
@@ -984,18 +1044,25 @@ const UI = {
     },
     tasksFor(g, tasks = this.tasksByQid()) { return [...new Map(g.qids.flatMap(q => tasks.get(q) || []).map(t => [t.id, t])).values()]; },
     async vWork() {
-        await this.load();
-        const W = this.work, P = PriorityModel.preset(this.saved.preset), sc = this.scored(this.saved);
-        let groups = this.groups(sc);
-        const all = groups;
-        if (W.p !== 'ALL') groups = groups.filter(g => g.p <= +W.p);
-        if (W.kev) groups = groups.filter(g => g.exploited);
-        if (W.overdue) groups = groups.filter(g => g.overdue);
-        const q = W.q.trim().toLowerCase();
-        if (q) groups = groups.filter(g => g.title.toLowerCase().includes(q) || g.qids.some(x => x.includes(q)) || g.cve.toLowerCase().includes(q) || [...g.machines].some(n => n.toLowerCase().includes(q)) || (g.members || []).some(x => x.title.toLowerCase().includes(q)));
-        this._groups = new Map(all.map(g => [g.key, g]));
-        const tasks = this.tasksByQid(), shown = groups.slice(0, W.shown);
-        const cnt = (p) => all.filter(g => g.p === p).length, od = all.filter(g => g.overdue).length;
+        const D = await this.load();
+        const W = this.work, P = PriorityModel.preset(this.saved.preset);
+        let shown, nShown, cnt, od, who = null;
+        if (D.lean) {
+            const w = await this.qWork({ fam: W.fam !== false, p: W.p, kev: W.kev, overdue: W.overdue, q: W.q.trim(), shown: W.shown });
+            if (!w) { this.stale = true; return this.vWork(); }          // the server stopped answering: the old way
+            shown = w.rows; nShown = w.filtered; cnt = (p) => w.counts[p]; od = w.overdueFixes; who = w.whoFixes; this._overdue = od;
+        } else {
+            let groups = this.groups(this.scored(this.saved));
+            const all = groups;
+            if (W.p !== 'ALL') groups = groups.filter(g => g.p <= +W.p);
+            if (W.kev) groups = groups.filter(g => g.exploited);
+            if (W.overdue) groups = groups.filter(g => g.overdue);
+            const q = W.q.trim().toLowerCase();
+            if (q) groups = groups.filter(g => g.title.toLowerCase().includes(q) || g.qids.some(x => x.includes(q)) || g.cve.toLowerCase().includes(q) || [...g.machines].some(n => n.toLowerCase().includes(q)) || (g.members || []).some(x => x.title.toLowerCase().includes(q)));
+            shown = groups.slice(0, W.shown); nShown = groups.length; cnt = (p) => all.filter(g => g.p === p).length; od = all.filter(g => g.overdue).length;
+            who = { will: 0, blocked: 0, manual: 0 }; groups.forEach(g => { who.will += g.ax.will; who.blocked += g.ax.blocked; who.manual += g.ax.manual; });
+        }
+        const tasks = this.tasksByQid();
         const seg = [['ALL', 'All'], ['1', 'P1'], ['2', 'P1–P2'], ['3', 'P1–P3']].map(([v, l]) => `<button aria-pressed="${W.p === v}" onclick="UI.work.p='${v}'; UI.work.shown=40; UI.render()">${l}</button>`).join('');
         const savedNote = this.dirty() ? `<div class="note warn mb">● The priority model has unsaved changes in step 3: this list still uses the saved one (${esc(PriorityModel.preset(this.saved.preset).name)}).</div>` : '';
         const ax = (g) => {
@@ -1015,7 +1082,7 @@ const UI = {
                     <div>${g.kev ? '<span class="chip hot">⚑ CISA KEV</span>' : g.exploited ? '<span class="chip hot">⚑ exploited</span>' : ''}${g.epss ? `<span class="chip">EPSS ${(g.epss * 100).toFixed(g.epss < 0.1 ? 1 : 0)}%</span>` : ''}${g.patchable ? '' : '<span class="chip">no patch</span>'}${tk.length ? `<span class="chip pts" title="${esc(tk.map(t => t.id + ' ' + t.title + ' · ' + t.status).join('\n'))}">${ic('b-list-checks')} task: ${esc(tk[0].status)}${tk.length > 1 ? ' +' + (tk.length - 1) : ''}</span>` : ''}</div>
                     <div class="tiny t2">Why: ${esc((g.why || []).join(' · '))}</div></td>
                 <td class="mono nowrap" style="text-align:right">${fmtNum(g.machines.size)}</td>
-                <td class="nowrap">${this.dueTxt(g.due)}${g.overdue ? `<div class="tiny muted">${fmtNum(g.overdue)} of ${fmtNum(g.items.length)} overdue</div>` : ''}</td>
+                <td class="nowrap">${this.dueTxt(g.due)}${g.overdue ? `<div class="tiny muted">${fmtNum(g.overdue)} of ${fmtNum(g.findings ?? g.items.length)} overdue</div>` : ''}</td>
                 <td class="hide-sm">${ax(g)}</td>
                 <td class="nowrap" style="text-align:right"><span class="btn sm" aria-hidden="true">How to fix ${ic('b-arrow-right')}</span></td></tr>`;
         }).join('');
@@ -1023,7 +1090,7 @@ const UI = {
                 `<button class="btn" onclick="UI.csv()">${ic('b-download-simple')} CSV</button><button class="btn" onclick="window.print()">${ic('b-printer')} Print</button>`)
             + savedNote
             + `<div class="grid g4 mb">${[1, 2, 3, 4].map(p => `<div class="card pad"><div class="row between">${this.pBadge(p, P.words[p])}<span class="mono" style="font-size:20px;font-weight:800">${fmtNum(cnt(p))}</span></div><div class="tiny muted" style="margin-top:4px">fixes · ${esc(PriorityModel.LEVEL[p])}</div></div>`).join('')}</div>
-            <div class="grid g2 mb">${this.trendCard()}${this.automoxCard(groups)}</div>
+            <div class="grid g2 mb">${this.trendCard()}${this.automoxCard(who)}</div>
             <div class="card"><div class="pad row between">
                 <div class="row"><div class="seg" role="group" aria-label="Priority">${seg}</div>
                     <label class="small row" style="gap:5px"><input type="checkbox" ${W.kev ? 'checked' : ''} onchange="UI.work.kev=this.checked; UI.render()"> ⚑ Known exploited only</label>
@@ -1032,7 +1099,7 @@ const UI = {
                 <input class="in" type="search" placeholder="Search fix, CVE, QID or machine…" value="${esc(W.q)}" oninput="UI.work.q=this.value; clearTimeout(UI._wt); UI._wt=setTimeout(()=>UI.render(), 250)" aria-label="Search the work list"></div>
             <div class="scroll"><table class="tbl"><thead><tr><th>Priority</th><th>Fix</th><th style="text-align:right">Machines</th><th>Due</th><th class="hide-sm">Automox</th><th></th></tr></thead>
                 <tbody>${rowsHTML || '<tr><td colspan="6" class="empty">Nothing matches. ✓</td></tr>'}</tbody></table></div>
-            ${groups.length > shown.length ? `<div class="pad row between"><span class="small muted">Showing ${fmtNum(shown.length)} of ${fmtNum(groups.length)} fixes</span><button class="btn" onclick="UI.work.shown += 40; UI.render()">Show 40 more</button></div>` : `<p class="pad small muted" style="margin:0">${fmtNum(groups.length)} fix${groups.length === 1 ? '' : 'es'} · risk-accepted machines and findings are left out, as in the classic site's official numbers.</p>`}</div>`;
+            ${nShown > shown.length ? `<div class="pad row between"><span class="small muted">Showing ${fmtNum(shown.length)} of ${fmtNum(nShown)} fixes</span><button class="btn" onclick="UI.work.shown += 40; UI.render()">Show 40 more</button></div>` : `<p class="pad small muted" style="margin:0">${fmtNum(nShown)} fix${nShown === 1 ? '' : 'es'} · risk-accepted machines and findings are left out, as in the classic site's official numbers.</p>`}</div>`;
     },
     // =========================================================================================================
     // The side panel: HOW TO FIX a fix (or a family of updates), and a MACHINE with everything open on it.
@@ -1067,7 +1134,18 @@ const UI = {
     },
     // the fix group for a key: from the chosen team, else from every team (a machine's finding may be outside the team)
     async fixGroup(key) {
-        await this.load();
+        const D0 = await this.load();
+        if (D0.lean) {
+            const j = await this.qGet('api/q/fix?' + new URLSearchParams({ key, team: this.team, model: this.modelQ() }));
+            if (j) {
+                if (!j.found) return { g: null, D: D0 };
+                const g = this.srvRow(j.group);
+                g.machines = new Set(j.findings.map(f => f.asset));
+                g.items = j.findings.map(f => ({ d: { asset: f.asset, qid: f.qid, k: f.k, first: f.first, age: f.age, port: f.port, status: f.status }, e: { p: f.p, word: f.word, score: f.score, why: f.why, due: f.due }, a: f.ax }));
+                return { g, D: D0 };
+            }
+            this.stale = true; await this.load();             // the server stopped answering: the old way
+        }
         let D = this.data, g = this.groups(this.scored(this.saved, D), D).find(x => x.key === key);
         if (!g) { D = await this.allData(); g = this.groups(this.scored(this.saved, D), D).find(x => x.key === key || (x.qids.includes(key))); }
         if (!g) { const fam = this.groups(this.scored(this.saved, D), D, false).find(x => x.key === key); g = fam; }
@@ -1081,13 +1159,14 @@ const UI = {
         this._fixCtx = { g, q, list, key };
         app.inspectCtx = { qid: String(rep.qid), list: list.filter(d => String(d.qid) === String(rep.qid)), vd: D.vd };
         // Automox, machine by machine (the classic Patch Plan's own rules)
-        let axm = null; if (Demo.api()) { try { if (await AutomoxService.ensure()) axm = AutomoxService.match(); } catch (e) { axm = null; } }
+        let axm = null; if (Demo.api() && !D.lean) { try { if (await AutomoxService.ensure()) axm = AutomoxService.match(); } catch (e) { axm = null; } }
         const S = StatusEngine.settings(), end = Demo.now() + (+S.patchPlanDays || 7) * 864e5, auto = new Set((S.automoxTeams || []).map(x => String(x).toLowerCase()));
         const axOf = (d) => { if (!axm) return null; const r = D.regMap.get(d.asset) || {}, qq = D.vd.qmap.get(d.qid) || {};
             const c = App.axState(App.planClassify(d, r, axm, end, S, qq, auto.has(String(r.owner || '').toLowerCase())));
             const dev = axm.byAsset.get(d.asset)?.dev, w = dev ? AutomoxService.waitingFor(dev, d, qq.title) : { pkgs: [] };
             return { ...c, pkgs: w.pkgs.map(p => p.n + (p.v ? ' ' + p.v : '')) }; };
-        const rows = g.items.slice().sort((a, b) => (a.e.p - b.e.p) || (a.e.due - b.e.due) || a.d.asset.localeCompare(b.d.asset)).map(x => ({ x, a: axOf(x.d) }));
+        const axOn = D.lean ? !!D.plan : !!axm;
+        const rows = g.items.slice().sort((a, b) => (a.e.p - b.e.p) || (a.e.due - b.e.due) || a.d.asset.localeCompare(b.d.asset)).map(x => ({ x, a: D.lean ? (x.a ? { ...App.axState(x.a), pkgs: x.a.pkgs || [] } : null) : axOf(x.d) }));
         const day = (t) => t ? new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
         // the "who does what" summary, in plain words
         const cnt = { will: [], later: [], blocked: [], manual: [], done: [] }; rows.forEach(r => { if (r.a) (cnt[r.a.b] || cnt.manual).push(r); });
@@ -1097,7 +1176,7 @@ const UI = {
         const n = (arr) => `${fmtNum(new Set(arr.map(r => r.x.d.asset)).size)} machine${new Set(arr.map(r => r.x.d.asset)).size === 1 ? '' : 's'}`;
         const steps = [];
         if (g.family) steps.push(`<strong>Install the newest update</strong>: ${esc(g.newest.title)} (QID ${esc(g.newest.qid)}${g.newest.released ? ', released ' + esc(new Date(g.newest.released).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })) : ''}). It should close the ${fmtNum(g.members.length - 1)} older update${g.members.length === 2 ? '' : 's'} listed below too; the next scan confirms it.`);
-        if (axm) {
+        if (axOn) {
             if (cnt.will.length) steps.push(`${ic('b-arrows-clockwise')} <strong>Automox will install it on ${n(cnt.will)}</strong>${isFinite(nextRun) ? ', first run ' + esc(day(nextRun)) : ''}${pkgs.length ? ` (${esc(pkgs.join(', '))}${pkgAll.length > 3 ? ` and ${fmtNum(pkgAll.length - 3)} more` : ''})` : ''}. Nothing to do but check the next scan.`);
             if (cnt.later.length) steps.push(`${ic('b-clock')} <strong>Automox will install it later on ${n(cnt.later)}</strong>: ${esc(why(cnt.later))}.`);
             if (cnt.blocked.length) steps.push(`${ic('b-warning')} <strong>Unblock Automox on ${n(cnt.blocked)}</strong>: ${esc(why(cnt.blocked))}.`);
@@ -1224,13 +1303,17 @@ const UI = {
     async machineHTML(name) {
         const reg = StorageService.peek(StorageService.KEYS.ASSET_REGISTER), r = reg.find(x => x.normalizedName === name) || { normalizedName: name };
         // v4.45: on the server, only this machine's findings (risk-accepted machines included, as on its classic page)
-        const srv = await this.serverFindings({ team: 'ALL', asset: name, official: 0 });
-        let D, dets;
-        if (srv) { D = { dets: srv.dets, regMap: srv.regMap, vd: { qmap: srv.qmap }, plan: await this.planFor(srv.dets, srv.regMap, srv.qmap), source: 'server' }; dets = srv.dets; }
+        const lean = this.data && this.data.lean ? await this.qGet('api/q/machine?' + new URLSearchParams({ name, model: this.modelQ() })) : null;
+        const srv = lean ? null : await this.serverFindings({ team: 'ALL', asset: name, official: 0 });
+        let D, dets, groups;
+        if (lean) { D = { lean: true, plan: lean.automox || null }; groups = lean.rows.map(o => this.srvRow(o)); dets = { length: lean.findings }; }
+        else if (srv) { D = { dets: srv.dets, regMap: srv.regMap, vd: { qmap: srv.qmap }, plan: await this.planFor(srv.dets, srv.regMap, srv.qmap), source: 'server' }; dets = srv.dets; }
         else { D = await this.allData(); dets = D.vd.byAsset.get(name) || []; }
-        const vd = D.vd, RS = RiskModel.settings(), now = Demo.now(), goLive = StatusEngine.time(StatusEngine.settings().goLive);
-        const sc = dets.map(d => { const q = vd.qmap.get(d.qid) || {}, F = PriorityModel.facts(d, r, q, RS); return { d, F, e: PriorityModel.evaluate(d, F, this.saved, now, goLive) }; });
-        const groups = this.groups(sc, D);
+        if (!lean) {
+            const vd = D.vd, RS = RiskModel.settings(), now = Demo.now(), goLive = StatusEngine.time(StatusEngine.settings().goLive);
+            const sc = dets.map(d => { const q = vd.qmap.get(d.qid) || {}, F = PriorityModel.facts(d, r, q, RS); return { d, F, e: PriorityModel.evaluate(d, F, this.saved, now, goLive) }; });
+            groups = this.groups(sc, D);
+        }
         let dev = null; if (Demo.api()) { try { if (await AutomoxService.ensure()) dev = AutomoxService.devFor(name); } catch (e) { dev = null; } }
         const pend = dev ? (AutomoxService.data?.pendBy.get(dev.id) || []) : [];
         const seen = app.missFor(r), tierL = StatusEngine.tierOf(r) ? 'Tier ' + StatusEngine.tierCode(r) : '? tier not set';
@@ -1244,7 +1327,7 @@ const UI = {
                 `<div style="margin-top:4px"><span class="chip">${esc(r.service || 'Unclassified')}</span><span class="chip">${esc(tierL)}</span><span class="chip">${esc(r.exposure || 'Unknown')}</span><span class="chip">${esc(r.environment || '')}</span>${/\b(EOL|EOS|end of (life|support))\b/i.test(r.osLifecycle || '') ? '<span class="chip hot">end-of-life OS</span>' : ''} <span class="tiny muted">${esc(String(r.os || '').slice(0, 80))}</span></div>`)
             + `<div class="dbody">
             <div class="card"><div class="pad row between"><h2 style="margin:0">${ic('b-wrench')} Open findings (${fmtNum(dets.length)}) · ${fmtNum(groups.length)} fix${groups.length === 1 ? '' : 'es'}</h2><span class="tiny muted">${esc(PriorityModel.preset(this.saved.preset).name)}</span></div>
-                <div class="scroll"><table class="tbl"><tbody>${groups.map(g => { const a = g.items.map(x => D.plan && D.plan.get(name + '|' + x.d.qid)).find(Boolean);
+                <div class="scroll"><table class="tbl"><tbody>${groups.map(g => { const a = g.items ? g.items.map(x => D.plan && D.plan.get(name + '|' + x.d.qid)).find(Boolean) : (D.plan && ['will', 'blocked', 'manual', 'done'].filter(b => g.ax[b]).map(b => ({ b }))[0]);
                     return `<tr class="click" data-k="${esc(g.key)}" onclick="UI.openFix(this.dataset.k, true)"><td style="width:1%">${this.pBadge(g.p, g.word)}</td><td><div class="machine">${esc(g.title)}${g.family ? ` <span class="chip pts">${fmtNum(g.members.length)} updates</span>` : ''}</div><div class="tiny t2">${esc((g.why || []).join(' · '))}</div></td>
                         <td class="small nowrap">${a ? { will: '⟳ Automox will patch', blocked: '⚠ Automox blocked', manual: ic('b-hand') + ' by hand', done: '✓ installed' }[a.b] || '' : ''}</td><td class="nowrap">${this.dueTxt(g.due)}</td><td class="nowrap"><span class="btn sm">How to fix ${ic('b-arrow-right')}</span></td></tr>`; }).join('') || '<tr><td class="empty">✓ Nothing open on this machine.</td></tr>'}</tbody></table></div></div>
             <div class="grid g2">
@@ -1319,9 +1402,9 @@ const UI = {
             <details class="tv"><summary>Show as a table</summary><table><thead><tr><th>Day</th><th>Open P1–P2</th><th>Overdue</th></tr></thead><tbody>${H.slice().reverse().map(p => `<tr><td>${esc(day(p.t))}</td><td>${fmtNum(p.open)}</td><td>${fmtNum(p.over)}</td></tr>`).join('')}</tbody></table></details>${note}</div>`;
     },
     // Automox: of the findings in this list, how many it will patch, how many are blocked, how many need a person (tall segmented bar)
-    automoxCard(groups) {
-        if (!this.data.plan) return `<div class="card pad"><h2>${ic('d-cpu')} Automox</h2><p class="empty">Automox is not connected, so the list cannot say what it will patch.</p></div>`;
-        const c = { will: 0, blocked: 0, manual: 0 }; groups.forEach(g => { c.will += g.ax.will; c.blocked += g.ax.blocked; c.manual += g.ax.manual; });
+    automoxCard(who) {
+        if (!this.data.plan || !who) return `<div class="card pad"><h2>${ic('d-cpu')} Automox</h2><p class="empty">Automox is not connected, so the list cannot say what it will patch.</p></div>`;
+        const c = { will: who.will || 0, blocked: who.blocked || 0, manual: who.manual || 0 };
         const tot = c.will + c.blocked + c.manual;
         const parts = [['will', '⟳', 'Automox will patch', 'var(--st-good)', '#fff', 'an active automatic policy installs it in the plan window'],
             ['blocked', '⚠', 'Blocked', 'var(--st-warn)', '#0b0b0b', 'a patch exists, but a stale agent, a pending reboot or the policy stops it'],
@@ -1368,7 +1451,18 @@ const UI = {
         });
     },
     toggle(qid) { const k = String(qid); if (this.work.open.has(k)) this.work.open.delete(k); else this.work.open.add(k); this.render(); },
-    csv() {
+    async csv() {
+        if (this.data && this.data.lean) {
+            const P = PriorityModel.preset(this.saved.preset);
+            try {
+                const r = await fetch('api/q/csv?' + new URLSearchParams({ team: this.team, model: this.modelQ() }), { cache: 'no-store' });
+                if (!r.ok) throw new Error('the server said ' + r.status);
+                const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob());
+                a.download = `cyberview-work-list-${(this.team === 'ALL' ? 'all-teams' : this.team).replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${P.id}-${new Date().toISOString().slice(0, 10)}.csv`;
+                document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+            } catch (e) { StorageService.toast('CSV failed: ' + e.message); }
+            return;
+        }
         const sc = this.scored(this.saved), P = PriorityModel.preset(this.saved.preset), rows = [['Priority', 'Level', 'Fix', 'QID', 'CVE', 'Machine', 'Team', 'Service', 'Tier', 'Exposure', 'Score', 'Why', 'Due', 'Overdue', 'Automox']];
         const now = Demo.now();
         this.groups(sc).forEach(g => g.items.forEach(x => { const r = this.data.regMap.get(x.d.asset) || {}, a = this.data.plan && this.data.plan.get(x.d.asset + '|' + x.d.qid);

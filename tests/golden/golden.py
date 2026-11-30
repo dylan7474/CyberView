@@ -138,6 +138,11 @@ async def probe_pages(b, base, demo):
     await b.wait_for("window.app && typeof UI !== 'undefined' && UI.saved && UI.data && Epss.ready", 180)
     await asyncio.sleep(1)
     await b.js(PROBE)
+    b.lean = None
+    if not demo:        # v4.46: first the new site as it runs on a server (the lean pages), then the numbers worked out in the browser
+        b.lean = await b.js("goldenLean()", 600)
+        b.lean_requests = list(b.local)
+        b.lean["teams"] = await b.js("goldenLeanCompare()", 600)
     new = await b.js("goldenNew()", 300)
     b.new_requests = list(b.local)
     b.new_source = await b.js("UI.q.state")
@@ -312,6 +317,20 @@ async def server(url, update, user, password):
         q_ok = b.new_source == "on" and asked and not whole
         print(f"  {'PASS' if q_ok else 'FAIL'} the new site used the server's answers ({len(asked)} team requests) and never downloaded every finding{' (it did: ' + str(len(whole)) + ')' if whole else ''} [source: {b.new_source}]")
         ok &= bool(q_ok)
+        # v4.46: the lean pages: no findings downloaded, every page drawn, the Work list = the browser's own, panels and CSV
+        L, lr = b.lean, b.lean_requests
+        heavy = [u for u in lr if "/api/q/findings" in u or "/api/vuln/detections" in u]
+        lean_ok = L["lean"] and not heavy and any("/api/q/work" in u for u in lr)
+        print(f"  {'PASS' if lean_ok else 'FAIL'} the new site drew its pages from the server's work ({sum('/api/q/work' in u for u in lr)} requests) without downloading any findings{' (it did: ' + str(len(heavy)) + ')' if heavy else ''}")
+        views_ok = all(v == "ok" for v in L["views"].values()) and "P1" in L.get("pyramid", "")
+        print(f"  {'PASS' if views_ok else 'FAIL'} every page of the new site drew from them: {', '.join(k + ' ' + v for k, v in L['views'].items())}; pyramid {'drawn' if 'P1' in L.get('pyramid', '') else 'missing'}")
+        same_t = all(str(v).startswith("same") for v in L["teams"].values())
+        print(f"  {'PASS' if same_t else 'FAIL'} the Work list from the server = the one worked out in the browser: {', '.join(t + ' ' + str(v) for t, v in L['teams'].items())}")
+        panels = L.get("fix") == "ok" and L.get("fixAutomox") == "automox steps" and L.get("machine") == "ok"
+        print(f"  {'PASS' if panels else 'FAIL'} the How to fix and machine panels from the server (fix {L.get('fix')}, {L.get('fixAutomox')}, machine {L.get('machine')})")
+        csv_ok = L.get("csvLines") == L.get("findings")
+        print(f"  {'PASS' if csv_ok else 'FAIL'} the CSV from the server has one line per finding ({L.get('csvLines')} of {L.get('findings')})")
+        ok &= bool(lean_ok and views_ok and same_t and panels and csv_ok)
         # v4.44 stage 3: the server's rules against the browser's, finding by finding, for every team
         await b.goto(url.rstrip("/") + "/", 2)
         await b.wait_for("window.app && StorageService.live().length > 0 && Epss.ready && Epss._kevDone", 180)

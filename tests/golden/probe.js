@@ -89,7 +89,64 @@
 
     // v4.46: what the server's work (server/work.py, /api/q/workvectors and /api/q/work) must reproduce, on the new site,
     // for every team and preset: per finding the model's answer and the Automox plan; per team the Work list rows
+    // v4.46: the new site as it now runs on a server: every page drawn from the server's answers, no findings in the browser.
+    // Returns what each page shows, and the Work list rows of the lean path next to the old (full) path for every team.
+    window.goldenLean = async function () {
+        const out = { lean: !!(UI.data && UI.data.lean), views: {} };
+        const row = (x) => `${x.key}|P${x.p}|${x.machines.size}|${x.due && isFinite(x.due) ? Math.round(x.due) : 0}`;
+        const page = () => document.getElementById('page').innerText;
+        for (const v of ['home', 'data', 'machines', 'model', 'work']) {
+            UI.view = v; await UI.render(); await new Promise(r => setTimeout(r, 400));      // the model page's pyramid comes after a short pause
+            const t = page();
+            out.views[v] = /Could not draw/.test(t) ? 'error: ' + t.slice(0, 200) : t.length > 100 ? 'ok' : 'empty';
+        }
+        out.pyramid = document.getElementById('m-pyr') ? 'missing' : 'n/a';
+        UI.view = 'model'; await UI.render(); await new Promise(r => setTimeout(r, 600));
+        out.pyramid = (document.getElementById('m-pyr') || {}).innerText || '';
+        UI.view = 'work';
+        window.__leanRows = {};
+        for (const t of ['ALL', ...OrgSettings.teams()]) {
+            UI.team = t; UI.stale = true;
+            const D = await UI.load();
+            if (!D.lean) { window.__leanRows[t] = null; continue; }
+            window.__leanRows[t] = (await UI.qWork({ team: t, shown: 2000 })).rows.map(row);
+        }
+        UI.team = 'ALL'; UI.stale = true; await UI.load();
+        // the panels and the CSV, from the server
+        const w = await UI.qWork({ shown: 3 });
+        const key = w.rows[0] && w.rows[0].key;
+        if (key) {
+            await UI.openFix(key);
+            const ft = document.getElementById('drawer-panel').innerText;
+            out.fix = /Could not show/.test(ft) ? 'error: ' + ft.slice(0, 200) : /What to do/.test(ft) ? 'ok' : 'no steps';
+            out.fixAutomox = /Automox will install|Unblock Automox|Fix by hand|Already installed/.test(ft) ? 'automox steps' : 'no automox steps';
+            const m = (UI._fixCtx && UI._fixCtx.g && [...UI._fixCtx.g.machines][0]) || '';
+            await UI.openMachine(m, true);
+            const mt = document.getElementById('drawer-panel').innerText;
+            out.machine = /Could not show/.test(mt) ? 'error: ' + mt.slice(0, 200) : /Open findings \(\d+\)/.test(mt) ? 'ok' : 'no findings';
+            UI.closeDrawer();
+        }
+        const r = await fetch('api/q/csv?' + new URLSearchParams({ team: 'ALL', model: UI.modelQ() }));
+        const csv = await r.text();
+        out.csvLines = csv.trim().split(/\r?\n/).length - 1;
+        out.findings = w.findings;
+        return out;
+    };
+    // ...then the same Work lists worked out in this browser (the old full path), row by row
+    window.goldenLeanCompare = async function () {
+        const row = (x) => `${x.key}|P${x.p}|${x.machines.size}|${x.due && isFinite(x.due) ? Math.round(x.due) : 0}`, out = {};
+        UI.forceFull = true;
+        for (const [t, a] of Object.entries(window.__leanRows || {})) {
+            if (!a) { out[t] = 'not lean'; continue; }
+            UI.team = t; UI.stale = true;
+            const F = await UI.load(), b = UI.groups(UI.scored(UI.saved, F), F, true).map(row);
+            out[t] = JSON.stringify(a) === JSON.stringify(b) ? 'same ' + a.length : `differ: server ${a.length} rows, browser ${b.length}; first ${a.find((x, i) => x !== b[i])} vs ${b.find((x, i) => x !== a[i])}`;
+        }
+        return out;
+    };
+
     window.goldenWork = async function (teams) {
+        UI.forceFull = true;
         const vec = {}, rows = {};
         const saved = UI.saved;
         for (const t of teams) {
@@ -112,6 +169,7 @@
     };
 
     window.goldenNew = async function () {
+        UI.forceFull = true;            // v4.46: the numbers worked out in this browser (the server's are checked against them separately)
         const out = { clock: new Date(T()).toISOString(), presets: {} };
         const teams = ['ALL', ...OrgSettings.teams()];
         const saved = UI.saved;

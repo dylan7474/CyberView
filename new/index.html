@@ -347,7 +347,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.46.1"></script>
+<script src="app.js?v=4.46.2"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -648,9 +648,16 @@ const UI = {
         const j = await this.qGet(u);
         if (!j) return null;
         const v = { ...j, rows: j.rows.map(o => this.srvRow(o)) };
-        this._wc = { u, gen: this.qGen, at: Date.now(), v };
+        if (j.updating) this.whenUpdated();                     // the previous answers: ask again shortly, do not keep them
+        else this._wc = { u, gen: this.qGen, at: Date.now(), v };
         return v;
     },
+    // v4.46.2: the server is working out newer answers (a change was just saved, or a sync finished): redraw when they are ready
+    whenUpdated() {
+        if (this._updT) return;
+        this._updT = setTimeout(() => { this._updT = null; this._wc = null; if (['home', 'work', 'model'].includes(this.view)) this.render(); }, 4000);
+    },
+    updNote(w) { return w && w.updating ? `<div class="note mb" role="status">${ic('b-arrows-clockwise')} Updating with the latest changes: this page refreshes itself in a few seconds.</div>` : ''; },
     // a row from the server in the shape the page draws (machine counts stand in for the browser's sets)
     srvRow(o) { return { ...o, machines: { size: o.machines }, members: o.members ? o.members.map(m => ({ ...m, machines: { size: m.machines } })) : undefined }; },
     // the Automox plan for these findings (the classic Patch Plan's own rules, finding by finding)
@@ -733,7 +740,7 @@ const UI = {
         if (D.lean) {
             const w = await this.qWork({ shown: 5 });
             if (!w) { this.stale = true; return this.vHome(); }          // the server stopped answering: the old way
-            p1n = w.counts['1']; nFix = w.totalFixes; nMach = w.machines; od = w.overdueFixes; top = w.rows;
+            p1n = w.counts['1']; nFix = w.totalFixes; nMach = w.machines; od = w.overdueFixes; top = w.rows; this._hw = w;
         } else {
             const groups = this.groups(this.scored());
             p1n = groups.filter(g => g.p === 1).length; nFix = groups.length; nMach = new Set(D.dets.map(d => d.asset)).size; od = groups.filter(g => g.overdue).length; top = groups.slice(0, 5);
@@ -746,7 +753,7 @@ const UI = {
         const H = this.histPts(this.team), sp = H.length > 1 ? `<span class="spark">${this.sparkSVG(H.map(x => x.open))}<span class="tiny muted" style="display:block">${this.histDelta(H)}</span></span>` : '';
         return this.head(0, 'CyberView · ' + teamTxt, 'What should we work on?', 'Four steps, left to right: check the data is fresh, put the machines right, choose how to rank the risk, then work down one list. Most days you only need step 4.',
                 `<button class="btn primary" onclick="UI.go('work')">${ic('b-wrench')} Open the work list ${ic('b-arrow-right')}</button>`)
-            + `<div class="grid g4">
+            + (D.lean ? this.updNote(this._hw) : '') + `<div class="grid g4">
                 ${tile(1, corner(bad, bad + ' sources to check', !bad), bad ? `<span class="st warn">⚠ ${bad} source${bad === 1 ? '' : 's'} to check</span>` : '<span class="st ok">✓ All sources fresh</span>', `${fmtNum(rows.length)} sources: Qualys, Automox, end-of-life dates, EPSS, Red Hat`)}
                 ${tile(2, corner(gaps.total, gaps.total + ' machines to put right', !gaps.total), gaps.total ? `<span class="st warn">⚠ ${fmtNum(gaps.total)} to put right</span>` : '<span class="st ok">✓ Nothing to put right</span>', `${fmtNum(gaps.queue.length)} waiting for review · ${fmtNum(gaps.noteam.length)} without a team · ${fmtNum(gaps.notier.length)} without a tier · ${fmtNum(gaps.unseen.length)} not seen lately`)}
                 ${tile(3, '', `<strong>${esc(P.name)}</strong>`, esc(P.tag) + (M.preset === 'cyberview' ? ' · the same priorities as the classic site' : ''))}
@@ -1050,7 +1057,7 @@ const UI = {
         if (D.lean) {
             const w = await this.qWork({ fam: W.fam !== false, p: W.p, kev: W.kev, overdue: W.overdue, q: W.q.trim(), shown: W.shown });
             if (!w) { this.stale = true; return this.vWork(); }          // the server stopped answering: the old way
-            shown = w.rows; nShown = w.filtered; cnt = (p) => w.counts[p]; od = w.overdueFixes; who = w.whoFixes; this._overdue = od;
+            shown = w.rows; nShown = w.filtered; cnt = (p) => w.counts[p]; od = w.overdueFixes; who = w.whoFixes; this._overdue = od; this._ww = w;
         } else {
             let groups = this.groups(this.scored(this.saved));
             const all = groups;
@@ -1088,7 +1095,7 @@ const UI = {
         }).join('');
         return this.head(4, 'Work list', 'What to fix, in order', `One row per fix, worst first, for ${esc(this.team === 'ALL' ? 'all teams' : this.team)}. Ranked by <strong>${esc(P.name)}</strong> (<button class="linkbtn" onclick="UI.go('model')">change</button>). Open a row for <strong>how to fix it</strong>: the vendor's fix, what Automox will do on each machine, public fix data and an AI plan.`,
                 `<button class="btn" onclick="UI.csv()">${ic('b-download-simple')} CSV</button><button class="btn" onclick="window.print()">${ic('b-printer')} Print</button>`)
-            + savedNote
+            + savedNote + (D.lean ? this.updNote(this._ww) : '')
             + `<div class="grid g4 mb">${[1, 2, 3, 4].map(p => `<div class="card pad"><div class="row between">${this.pBadge(p, P.words[p])}<span class="mono" style="font-size:20px;font-weight:800">${fmtNum(cnt(p))}</span></div><div class="tiny muted" style="margin-top:4px">fixes · ${esc(PriorityModel.LEVEL[p])}</div></div>`).join('')}</div>
             <div class="grid g2 mb">${this.trendCard()}${this.automoxCard(who)}</div>
             <div class="card"><div class="pad row between">

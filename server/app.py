@@ -32,7 +32,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.46.1"
+VERSION = "4.46.2"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -453,39 +453,69 @@ _QLOCK = threading.Lock()
 SETTINGS_COLLS = ("gov_status_settings", "gov_remediation_settings", "gov_org_settings", "gov_risk_settings", "gov_priority_model", "gov_automox_links", "gov_scan_dates")
 
 
-def _q_data(cur):
-    """v4.46: the data the server's answers use, in two parts so a change re-reads only what it touched: findings and QIDs
-    (heavy; when findings, EPSS or the KEV list change) and the register, acceptances and settings (light)."""
+def _q_keys(cur):
+    """v4.46.2: what the answers depend on, read cheaply (no findings): a different value means the data changed.
+    EPSS and KEV are compared by their content, not by when they were fetched, so a refresh that changes nothing changes
+    nothing. Raises 503 when the server cannot answer."""
     if not relational.reads_on():
         raise HTTPException(503, "The relational tables are not in use (see /api/admin/relational): no server-side answers until a check passes")
-    cur.execute("SELECT COUNT(*), MAX(at) FROM epss_cve")
-    e = cur.fetchone()
     cur.execute("SELECT doc FROM kev_cve WHERE cve='meta:last'")
     k = cur.fetchone()
     if not k or not (json.loads(k[0]).get("count") or 0):
         # v4.45.1: without the CISA KEV list the server cannot tell which findings are known exploited, so its priorities
         # would be lower than the browser's. Say so; the new site then works the old way until the list arrives.
         raise HTTPException(503, "The server does not have the CISA KEV list yet (see /api/kev/status): no server-side answers until it does")
+    cur.execute("SELECT COUNT(*), COALESCE(SUM(CRC32(doc)), 0) FROM epss_cve WHERE k LIKE 'CVE-%%'")
+    e = tuple(int(x) for x in cur.fetchone())
+    cur.execute("SELECT COUNT(*), COALESCE(SUM(CRC32(doc)), 0) FROM kev_cve WHERE cve LIKE 'CVE-%%'")
+    kv = tuple(int(x) for x in cur.fetchone())
     cur.execute("SELECT name, revision FROM collections WHERE name IN (%s)" % ",".join(["%s"] * len(SETTINGS_COLLS)), SETTINGS_COLLS)
     revs = tuple(sorted(cur.fetchall()))
-    fkey = (relational.GEN_FINDINGS, e[0], str(e[1]), k[0])
-    lkey = (relational.GEN_LIGHT, revs)
+    ax = None
+    if automox.configured():
+        cur.execute("SELECT doc FROM automox WHERE kind='meta' AND k='last'")
+        m = cur.fetchone()
+        ax = m[0] if m else None
+    return {"findings": relational.GEN_FINDINGS, "epss": e, "kev": kv, "light": relational.GEN_LIGHT, "settings": revs, "automox": ax}
+
+
+KEY_WORDS = {"findings": "findings changed (a Qualys sync, import or clear)", "epss": "EPSS scores changed", "kev": "the CISA KEV list changed",
+             "light": "machines or risk acceptances changed", "settings": "settings changed", "automox": "new Automox data"}
+
+
+def _q_dataset(cur, keys):
+    """The data for these keys (findings part re-read only when findings, EPSS or KEV changed). Never holds _QLOCK while reading."""
+    fk, lk = (keys["findings"], keys["epss"], keys["kev"]), (keys["light"], keys["settings"])
     with _QLOCK:
-        changed = False
-        if _QCACHE["fkey"] != fkey:
+        hit = _QCACHE.get("cur")
+        if hit and hit[0] == keys:
+            return hit[1]
+    with _QBUILD:
+        with _QLOCK:
+            hit = _QCACHE.get("cur")
+            if hit and hit[0] == keys:
+                return hit[1]
+            F = _QCACHE["F"] if _QCACHE["fkey"] == fk else None
+            L = _QCACHE["L"] if _QCACHE["lkey"] == lk else None
+        if F is None:
             cur.execute("SELECT cve, doc FROM kev_cve WHERE cve LIKE 'CVE-%%'")
-            kv = {c: json.loads(d) for c, d in cur.fetchall()}
+            kvd = {c: json.loads(d) for c, d in cur.fetchall()}
             cur.execute("SELECT k, doc FROM epss_cve WHERE k LIKE 'CVE-%%'")
             ep = {kk: rules.num(json.loads(d).get("epss")) for kk, d in cur.fetchall()}
-            F = rules.load_findings(cur, kev=set(kv), epss=ep)
-            F["kevAdded"] = {c: rules.to_ms(v.get("added")) for c, v in kv.items()}
-            F["kevInfo"] = kv
-            _QCACHE.update({"fkey": fkey, "F": F}); changed = True
-        if _QCACHE["lkey"] != lkey:
-            _QCACHE.update({"lkey": lkey, "L": rules.load_light(cur)}); changed = True
-        if changed or _QCACHE["D"] is None:
-            _QCACHE.update({"D": {**_QCACHE["L"], **_QCACHE["F"]}, "ann": {}, "base": {}, "plan": {}, "eval": {}})
-        return _QCACHE["D"]
+            F = rules.load_findings(cur, kev=set(kvd), epss=ep)
+            F["kevAdded"] = {c: rules.to_ms(v.get("added")) for c, v in kvd.items()}
+            F["kevInfo"] = kvd
+        if L is None:
+            L = rules.load_light(cur)
+        D = {**L, **F}
+        with _QLOCK:
+            _QCACHE.update({"fkey": fk, "F": F, "lkey": lk, "L": L, "cur": (keys, D)})
+        return D
+
+
+def _q_data(cur):
+    """The data for the current keys, read now if it changed (the stage 3 endpoints and the tests' exact clock)."""
+    return _q_dataset(cur, _q_keys(cur))
 
 
 def _q_ann(D, now):
@@ -501,22 +531,26 @@ def _q_ann(D, now):
         return hit[1]
 
 
-def _q_automox(cur, D):
+def _q_automox(cur, D, akey=None):
     """The Automox data (devices, waiting patches, policies) indexed, and each machine's device, or None without Automox."""
     if not automox.configured():
         return None
-    cur.execute("SELECT doc FROM automox WHERE kind='meta' AND k='last'")
-    m = cur.fetchone()
-    if not m:
+    if akey is None:
+        cur.execute("SELECT doc FROM automox WHERE kind='meta' AND k='last'")
+        m = cur.fetchone()
+        akey = m[0] if m else None
+    if not akey:
         return None
-    akey = (m[0], id(D))
     with _QLOCK:
-        if _QCACHE["akey"] != akey:
-            A = work.ax_index(json.loads(automox.data_json()))
-            sfx = (D["org"].get("domainSuffixes") if isinstance(D["org"].get("domainSuffixes"), list) else [".local"])
-            A["match"] = work.ax_match(A, [r for r in D["register"] if isinstance(r, dict)], D["links"], sfx)
-            _QCACHE.update({"akey": akey, "A": A})
-        return _QCACHE["A"]
+        hit = _QCACHE.get("A")
+        if _QCACHE.get("akey") == (akey, id(D)) and hit is not None:
+            return hit
+    A = work.ax_index(json.loads(automox.data_json()))
+    sfx = (D["org"].get("domainSuffixes") if isinstance(D["org"].get("domainSuffixes"), list) else [".local"])
+    A["match"] = work.ax_match(A, [r for r in D["register"] if isinstance(r, dict)], D["links"], sfx)
+    with _QLOCK:
+        _QCACHE.update({"akey": (akey, id(D)), "A": A})
+    return A
 
 
 def _q_base(D, now, A):
@@ -578,41 +612,55 @@ def _q_items(D, base, team, now, M, official=True, asset=""):
     return out
 
 
-# v4.46 speed at ~190,000 findings: the per-finding facts and Automox plan (_q_base, ~8 s) are worked out once per data change
-# and then kept for up to STALE_MS of clock time, refreshed in the background, so no page waits for the clock to move on.
-# A data change (an edit, a sync, new EPSS/KEV) is still worked out before the next answer. Each team's list under a model
-# (_q_result, ~6 s for every team at that size) is kept too, so filters, search, Show more and the panels reuse it, and
-# the background job (_q_warm) has the saved model's list ready for every team. A test's `at` keeps the exact clock.
+# v4.46 speed at ~190,000 findings. The live answers (the data, Automox, the per-finding facts and plan, the saved model's
+# list for every team) are worked out together in the background and then swapped in. v4.46.2: when the data changes
+# (an edit, a sync, new EPSS/KEV scores) pages are answered from the previous answers, marked `updating`, while the new
+# ones are worked out; the page redraws itself when they are ready. Nobody waits for a rebuild except the very first one
+# after start-up. The clock part may be up to STALE_MS old. A test's exact clock (`at`) is always worked out there and then.
 STALE_MS = 5 * 60000
-_QBUILD = threading.Lock()            # one build of the per-finding part at a time (a page waits for it rather than repeating it)
+_QBUILD = threading.Lock()            # one read of the data at a time
+_QLIVE = threading.Lock()             # one rebuild of the live answers at a time
 _QRES = {}                            # (base id, team, model, official, asset) -> result, newest last
-_QREFRESH = {"busy": False, "last": 0.0, "secs": 0.0}
+_QREFRESH = {"busy": False, "last": 0.0, "secs": 0.0, "why": "", "at": ""}
 
 
-def _q_live(D, A):
-    with _QLOCK:
-        b = _QCACHE.get("live")
-    return b[2] if b and b[0] is D and b[1] is A else None
+def _q_why(old, new):
+    return ", ".join(KEY_WORDS[k] for k in KEY_WORDS if old.get(k) != new.get(k)) or "the clock moved on"
 
 
-def _q_build_live(D, A):
-    with _QBUILD:
-        base = _q_live(D, A)
-        if base is None or rules.now_ms() - base["now"] > STALE_MS:
-            t = time.time()
-            base = _q_base(D, rules.now_ms(), A)
-            _QREFRESH["secs"] = round(time.time() - t, 2)
+def _q_build_live(reason):
+    """Work out the answers for the data as it is now, ready for every team, then make them the live ones."""
+    with _QLIVE:
+        t0 = time.time()
+        with conn_ctx() as c, c.cursor() as cur:
+            keys = _q_keys(cur)
             with _QLOCK:
-                _QCACHE["live"] = (D, A, base)
-                # keep only what the new answers use: older clock parts and the lists made from them go (memory at ~190k findings)
-                _QCACHE["base"] = {k: v for k, v in _QCACHE["base"].items() if v[1] is base}
-                _QCACHE["ann"] = {k: v for k, v in _QCACHE["ann"].items() if k == base["now"] // 60000}
-                for k in [k for k, v in _QRES.items() if v[0] is not base]:
-                    del _QRES[k]
-    return base
+                live = _QCACHE.get("live")
+            if live and live["keys"] == keys and rules.now_ms() - live["base"]["now"] <= STALE_MS:
+                return live                                       # someone else just did it
+            t = time.time(); D = _q_dataset(cur, keys); td = time.time() - t
+            A = _q_automox(cur, D, keys["automox"])
+        now = rules.now_ms()
+        t = time.time(); _q_ann(D, now); tr = time.time() - t
+        t = time.time(); base = _q_base(D, now, A); tb = time.time() - t
+        t = time.time(); _q_warm(D, A, base); tw = time.time() - t     # the lists first, so the switch-over costs a page nothing
+        live = {"keys": keys, "D": D, "A": A, "base": base}
+        with _QLOCK:
+            _QCACHE["live"] = live
+            # keep only what the new answers use (memory at ~190k findings)
+            _QCACHE["base"] = {k: v for k, v in _QCACHE["base"].items() if v[1] is base}
+            _QCACHE["ann"] = {k: v for k, v in _QCACHE["ann"].items() if v[0] is D}
+            for k in [k for k, v in _QRES.items() if v[0] is not base]:
+                del _QRES[k]
+        secs = time.time() - t0
+        _QREFRESH.update({"secs": round(secs, 1), "why": reason, "at": now_iso()})
+        print(f"[q] answers ready in {secs:.1f} s because {reason} (data {td:.1f} s, status rules {tr:.1f} s, facts and Automox plan {tb:.1f} s, "
+              f"team lists {tw:.1f} s; {len(base['rows'])} findings)", flush=True)
+        return live
 
 
-def _q_refresh_later(D, A):
+def _q_later(reason):
+    """Rebuild in the background (once at a time); pages keep the previous answers meanwhile."""
     with _QLOCK:
         if _QREFRESH["busy"]:
             return
@@ -620,10 +668,11 @@ def _q_refresh_later(D, A):
 
     def run():
         try:
-            base = _q_build_live(D, A)
-            _q_warm(D, A, base)
-        except Exception as e:  # never fatal: the next request works it out
-            print("[q] background refresh failed:", e, flush=True)
+            _q_build_live(reason)
+        except HTTPException:
+            pass
+        except Exception as e:  # never fatal: the next request or the warm-up loop tries again
+            print("[q] background rebuild failed:", e, flush=True)
         finally:
             _QREFRESH["busy"] = False
             _QREFRESH["last"] = time.time()
@@ -631,17 +680,24 @@ def _q_refresh_later(D, A):
 
 
 def _q_ctx(cur, at):
-    D = _q_data(cur)
-    A = _q_automox(cur, D)
+    """now, D, A, base, updating. `updating` = these are the previous answers; newer ones are being worked out."""
+    keys = _q_keys(cur)                       # 503 when the server cannot answer
     if at:
+        D = _q_dataset(cur, keys)
+        A = _q_automox(cur, D, keys["automox"])
         now = _q_now(at)
-        return now, D, A, _q_base(D, now, A)
-    base = _q_live(D, A)
-    if base is None:
-        base = _q_build_live(D, A)
-    elif rules.now_ms() - base["now"] > STALE_MS:
-        _q_refresh_later(D, A)            # this answer uses the clock of a few minutes ago; the next one will not
-    return base["now"], D, A, base
+        return now, D, A, _q_base(D, now, A), False
+    with _QLOCK:
+        live = _QCACHE.get("live")
+    if live is None:
+        live = _q_build_live("the first request since start-up")       # nothing to show yet: this one waits, once
+        return live["base"]["now"], live["D"], live["A"], live["base"], False
+    if live["keys"] != keys:
+        _q_later(_q_why(live["keys"], keys))
+        return live["base"]["now"], live["D"], live["A"], live["base"], True
+    if rules.now_ms() - live["base"]["now"] > STALE_MS:
+        _q_later("the clock moved on")
+    return live["base"]["now"], live["D"], live["A"], live["base"], False
 
 
 def _q_result(D, A, base, team, now, M, official=True, asset=""):
@@ -683,18 +739,21 @@ def _q_warm(D, A, base):
 
 
 def q_warm_loop():
-    """Every 15 s: if the data changed, work out the new answers now rather than when the next page asks."""
-    time.sleep(10)
+    """Every 15 s: if the data changed (or the clock part is old), work out the new answers before a page asks."""
+    time.sleep(3)
     while True:
         try:
             if relational.reads_on():
                 with conn_ctx() as c, c.cursor() as cur:
-                    D = _q_data(cur)
-                    A = _q_automox(cur, D)
-                base = _q_live(D, A)
-                if base is None or rules.now_ms() - base["now"] > STALE_MS:
-                    base = _q_build_live(D, A)
-                _q_warm(D, A, base)
+                    keys = _q_keys(cur)
+                with _QLOCK:
+                    live = _QCACHE.get("live")
+                if live is None:
+                    _q_build_live("start-up")
+                elif live["keys"] != keys:
+                    _q_build_live(_q_why(live["keys"], keys))
+                elif rules.now_ms() - live["base"]["now"] > STALE_MS:
+                    _q_build_live("the clock moved on")
         except HTTPException:
             pass                                # no KEV list yet, or the tables are not in use: nothing to answer
         except Exception as e:
@@ -728,7 +787,7 @@ def _q_filter(rows, p, kev_only, overdue_only, q):
 def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev: int = 0, overdue: int = 0, q: str = "", shown: int = 40, at: str = "", ungrouped: int = 0):
     """The Work list (and Home, the model page's pyramid): one row per fix for a team under a model, worst first."""
     with conn_ctx() as c, c.cursor() as cur:
-        now, D, A, base = _q_ctx(cur, at)
+        now, D, A, base, upd = _q_ctx(cur, at)
     M = _q_model(D, model)
     R = _q_result(D, A, base, team, now, M)
     trip = R["trip"]
@@ -753,7 +812,7 @@ def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev
                 od += 1
         st = R["stats"] = {"pyramid": {k: [v[0], len(v[1])] for k, v in pyr.items()}, "compare": {"up": up, "down": down, "same": len(trip) - up - down},
                            "overdueFindings": od, "machines": len({d["asset"] for d, F, e in trip})}
-    out = {"team": team, "at": now, "preset": M["preset"], "automox": A is not None,
+    out = {"team": team, "at": now, "preset": M["preset"], "automox": A is not None, "updating": upd,
            "counts": {str(n): sum(1 for g in G if g["p"] == n) for n in (1, 2, 3, 4)}, "overdueFixes": sum(1 for g in G if g["overdue"]),
            "totalFixes": len(G), "filtered": len(rows), "rows": [work.row_out(g) for g in rows[:max(0, min(shown, 2000))]],
            "whoFixes": who, "findings": len(trip), **st}
@@ -763,7 +822,8 @@ def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev
 
 
 def _q_find_group(cur, at, team, key, model, fam=1):
-    now, D, A, base = _q_ctx(cur, at)
+    now, D, A, base, upd = _q_ctx(cur, at)
+    _QREFRESH["upd"] = upd
     M = _q_model(D, model)
     for t in ([team, "ALL"] if team != "ALL" else ["ALL"]):
         R = _q_result(D, A, base, t, now, M)
@@ -817,7 +877,7 @@ def q_fix(key: str, team: str = "ALL", model: str = "", at: str = ""):
         rows.append({**m, "qid": d["qid"], "qids": sorted(m["qids"]), "p": e["p"], "word": e["word"], "score": e["score"], "why": e["why"], "pts": e["pts"], "due": e["due"],
                      "ax": pl, "axAll": list(m["ax"].values())})
     rows.sort(key=lambda x: (x["p"], x["due"] or 0, x["asset"]))
-    out = {"found": True, "at": now, "preset": M["preset"], "group": work.row_out(g), "qid": rep, "q": {k: q.get(k) for k in ("qid", "title", "sev", "cvss", "solution", "threat", "cves", "patchReleased", "published", "category", "patchable", "rti")},
+    out = {"found": True, "at": now, "updating": _QREFRESH.get("upd", False), "preset": M["preset"], "group": work.row_out(g), "qid": rep, "q": {k: q.get(k) for k in ("qid", "title", "sev", "cvss", "solution", "threat", "cves", "patchReleased", "published", "category", "patchable", "rti")},
            "kev": kv, "automox": A is not None, "findings": rows}
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
 
@@ -826,7 +886,7 @@ def q_fix(key: str, team: str = "ALL", model: str = "", at: str = ""):
 def q_machine(name: str, model: str = "", at: str = ""):
     """Everything open on one machine (risk-accepted machines included), its Automox device and which sources see it."""
     with conn_ctx() as c, c.cursor() as cur:
-        now, D, A, base = _q_ctx(cur, at)
+        now, D, A, base, upd = _q_ctx(cur, at)
     M = _q_model(D, model)
     items = _q_items(D, base, "ALL", now, M, official=False, asset=name)
     plan = {d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None
@@ -845,7 +905,7 @@ def q_machine(name: str, model: str = "", at: str = ""):
     So = {"teams": ["Infrastructure", "Corporate IT", "Network", "Security"], "mainTeam": "Infrastructure", **(org if isinstance(org.get("teams"), list) else {})}
     auto = {str(t).lower() for t in (D["statusStored"].get("automoxTeams") or [So.get("mainTeam") or (So["teams"][0] if So.get("teams") else "Unknown")])}
     seen = work.missing_for(r, D["scans"], A, A["match"] if A else {}, D["statusStored"], auto, now)
-    out = {"at": now, "preset": M["preset"], "machine": r, "findings": len(items), "rows": [work.row_out(g) for g in G], "automox": A is not None, "device": dev, "seen": seen}
+    out = {"at": now, "updating": upd, "preset": M["preset"], "machine": r, "findings": len(items), "rows": [work.row_out(g) for g in G], "automox": A is not None, "device": dev, "seen": seen}
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
@@ -854,7 +914,7 @@ def q_csv(team: str = "ALL", model: str = "", at: str = ""):
     """The Work list as CSV, one line per finding, in the list's order."""
     import csv, io
     with conn_ctx() as c, c.cursor() as cur:
-        now, D, A, base = _q_ctx(cur, at)
+        now, D, A, base, upd = _q_ctx(cur, at)
     M = _q_model(D, model)
     items = _q_items(D, base, team, now, M)
     plan = {d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None
@@ -882,7 +942,7 @@ def q_csv(team: str = "ALL", model: str = "", at: str = ""):
 def q_workvectors(team: str = "ALL", preset: str = "cyberview", at: str = ""):
     """For the golden tests: per finding, the model's answer and the Automox plan, one line each."""
     with conn_ctx() as c, c.cursor() as cur:
-        now, D, A, base = _q_ctx(cur, at)
+        now, D, A, base, upd = _q_ctx(cur, at)
     M = work.model_normal({**(D["model"] or {}), "preset": preset})
     items = _q_items(D, base, team, now, M)
     return sorted(f"{d['k']}|P{e['p']}|{e['score']}|{int(round(e['due']))}|{e['word']}|{';'.join(e['why'])}|{(pl or {}).get('b', '')}|{(pl or {}).get('why', '')}" for d, F, e, pl in items)

@@ -93,6 +93,9 @@
     // Returns what each page shows, and the Work list rows of the lean path next to the old (full) path for every team.
     window.goldenLean = async function () {
         const out = { lean: !!(UI.data && UI.data.lean), views: {} };
+        // v4.46.2: the fixture was just loaded and edited, so the server may still be working out the newest answers: wait for them
+        for (let i = 0; i < 120; i++) { const j = await fetch('api/q/work?shown=0').then(r => r.json()).catch(() => ({})); if (j && j.updating === false) break; await new Promise(r => setTimeout(r, 1000)); }
+        UI.stale = true; UI._wc = null; await UI.load();
         const row = (x) => `${x.key}|P${x.p}|${x.machines.size}|${x.due && isFinite(x.due) ? Math.round(x.due) : 0}`;
         const page = () => document.getElementById('page').innerText;
         for (const v of ['home', 'data', 'machines', 'model', 'work']) {

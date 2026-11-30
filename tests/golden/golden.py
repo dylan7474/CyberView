@@ -126,15 +126,17 @@ async def capture_automox():
 
 
 # ------------------------------------------------------------------ the browser probes
-async def probe_pages(b, base, demo):
+async def probe_pages(b, base, demo, server=False):
     q = "?demo" if demo else ""
-    await b.goto(f"{base}/{q}", 2)
+    # v4.47: on a server the new site is the front page and the classic site is at /classic/; files on disk keep / and /new/
+    cpath, npath = ("/classic/", "/") if server else ("/", "/new/")
+    await b.goto(f"{base}{cpath}{q}", 2)
     await b.wait_for("window.app && StorageService.live().length > 0 && Epss.ready", 180)
     await asyncio.sleep(1)
     await b.js(PROBE)
     classic = await b.js("goldenClassic()", 300)
     b.local.clear()
-    await b.goto(f"{base}/new/{q}", 2)
+    await b.goto(f"{base}{npath}{q}", 2)
     await b.wait_for("window.app && typeof UI !== 'undefined' && UI.saved && UI.data && Epss.ready", 180)
     await asyncio.sleep(1)
     await b.js(PROBE)
@@ -310,7 +312,7 @@ async def server(url, update, user, password):
         st = await b.js(f"fetch('/api/login', {{ method: 'POST', headers: {{ 'Content-Type': 'application/json', 'X-Requested-With': 'portal' }}, body: JSON.stringify({{ username: {json.dumps(user)}, password: {json.dumps(password)} }}) }}).then(r => r.status)")
         if st != 200:
             raise SystemExit(f"browser sign-in failed: {st}")
-        got = await probe_pages(b, url.rstrip("/"), demo=False)
+        got = await probe_pages(b, url.rstrip("/"), demo=False, server=True)
         # v4.45 stage 4: the new site took its numbers from the server's answers, without the whole download
         whole = [u for u in b.new_requests if "/api/vuln/detections" in u]
         asked = [u for u in b.new_requests if "/api/q/findings" in u]
@@ -332,13 +334,13 @@ async def server(url, update, user, password):
         print(f"  {'PASS' if csv_ok else 'FAIL'} the CSV from the server has one line per finding ({L.get('csvLines')} of {L.get('findings')})")
         ok &= bool(lean_ok and views_ok and same_t and panels and csv_ok)
         # v4.44 stage 3: the server's rules against the browser's, finding by finding, for every team
-        await b.goto(url.rstrip("/") + "/", 2)
+        await b.goto(url.rstrip("/") + "/classic/", 2)
         await b.wait_for("window.app && StorageService.live().length > 0 && Epss.ready && Epss._kevDone", 180)
         await b.js(PROBE)
         teams = ["ALL"] + await b.js("OrgSettings.teams()")
         bvec = await b.js(f"goldenVectors({json.dumps(teams)})", 300)
         bconst = await b.js("goldenConstants()")
-        await b.goto(url.rstrip("/") + "/new/", 2)
+        await b.goto(url.rstrip("/") + "/", 2)
         await b.wait_for("window.app && typeof UI !== 'undefined' && UI.saved && UI.data && Epss.ready", 180)
         await b.js(PROBE)
         bwork = await b.js(f"goldenWork({json.dumps(teams)})", 600)

@@ -32,7 +32,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.46.4"
+VERSION = "4.47.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -384,26 +384,42 @@ def set_session(response, request, user_id, cur):
 
 # ------------------------------------------------------------------ pages and sign-in
 
+# v4.47: the new-look site is the front page; the classic site moves to /classic/. Old links keep working: /new/ goes to
+# the front page and /?open=... (the classic site's fix and machine pages) goes to /classic/?open=...
+def _with_query(path, request):
+    q = request.url.query
+    return path + ("?" + q if q else "")
+
+
 @app.get("/")
-def index():
-    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+def index(request: Request):
+    if "open" in request.query_params:
+        return RedirectResponse(_with_query("/classic/", request), status_code=307)
+    return FileResponse(STATIC_DIR / "new" / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/app.js")
 def app_js():
-    """v4.39: the engine and classic pages, shared by both sites (index.html and new/index.html)."""
+    """v4.39: the engine and classic pages, shared by both sites (classic/ and the front page)."""
     return FileResponse(STATIC_DIR / "app.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/new")
-def new_redirect():
-    return RedirectResponse("/new/", status_code=307)
-
-
 @app.get("/new/")
-def new_index():
-    """v4.39: the new-look site (preview): the same data and rules, one work list per team."""
-    return FileResponse(STATIC_DIR / "new" / "index.html", headers={"Cache-Control": "no-cache"})
+def new_redirect(request: Request):
+    return RedirectResponse(_with_query("/", request), status_code=307)
+
+
+@app.get("/classic")
+def classic_redirect(request: Request):
+    return RedirectResponse(_with_query("/classic/", request), status_code=307)
+
+
+@app.get("/classic/")
+def classic_index():
+    """v4.47: the classic site, one folder down; <base href="../"> keeps its addresses (app.js, api/...) at the site root."""
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("<head>", '<head>\n<base href="../">', 1)
+    return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/admin/relational")
@@ -616,8 +632,18 @@ def _q_items(D, base, team, now, M, official=True, asset=""):
 # list for every team) are worked out together in the background and then swapped in. v4.46.2: when the data changes
 # (an edit, a sync, new EPSS/KEV scores) pages are answered from the previous answers, marked `updating`, while the new
 # ones are worked out; the page redraws itself when they are ready. Nobody waits for a rebuild except the very first one
-# after start-up. The clock part may be up to STALE_MS old. A test's exact clock (`at`) is always worked out there and then.
-STALE_MS = 5 * 60000
+# after start-up. A test's exact clock (`at`) is always worked out there and then.
+# v4.47: the clock part (due dates, overdue, ages, Automox next runs) is worked out again once an hour and when the date
+# changes (UTC, as the status rules count days), not every 5 minutes: at ~110,000 findings a rebuild takes ~10 s of the
+# server's time, and pages opened during one are slower. Data changes are still worked out as soon as they settle.
+CLOCK_MS = 60 * 60000
+
+
+def _q_clock_due(then):
+    now = rules.now_ms()
+    return now - then > CLOCK_MS or rules.today_iso(now) != rules.today_iso(then)
+
+
 _QBUILD = threading.Lock()            # one read of the data at a time
 _QLIVE = threading.Lock()             # one rebuild of the live answers at a time
 _QRES = {}                            # (base id, team, model, official, asset) -> result, newest last
@@ -651,6 +677,10 @@ def _q_why(old, new):
     return ", ".join(KEY_WORDS[k] for k in KEY_WORDS if old.get(k) != new.get(k)) or "the clock moved on"
 
 
+def _q_clock_why(then):
+    return "the date changed" if rules.today_iso(rules.now_ms()) != rules.today_iso(then) else "the hourly refresh of due dates"
+
+
 def _q_build_live(reason):
     """Work out the answers for the data as it is now, ready for every team, then make them the live ones."""
     with _QLIVE:
@@ -659,7 +689,7 @@ def _q_build_live(reason):
             keys = _q_keys(cur)
             with _QLOCK:
                 live = _QCACHE.get("live")
-            if live and live["keys"] == keys and rules.now_ms() - live["base"]["now"] <= STALE_MS:
+            if live and live["keys"] == keys and not _q_clock_due(live["base"]["now"]):
                 return live                                       # someone else just did it
             t = time.time(); D = _q_dataset(cur, keys); td = time.time() - t
             A = _q_automox(cur, D, keys["automox"])
@@ -719,8 +749,8 @@ def _q_ctx(cur, at):
         if _q_due(live["keys"], keys):
             _q_later(_q_why(live["keys"], keys))
         return live["base"]["now"], live["D"], live["A"], live["base"], True
-    if rules.now_ms() - live["base"]["now"] > STALE_MS:
-        _q_later("the clock moved on")
+    if _q_clock_due(live["base"]["now"]):
+        _q_later(_q_clock_why(live["base"]["now"]))
     return live["base"]["now"], live["D"], live["A"], live["base"], False
 
 
@@ -755,11 +785,34 @@ def _q_teams(D):
     return ["ALL"] + [str(x) for x in t]
 
 
+def _q_stats(R, now):
+    """Home's pyramid, the change against the stored priorities, overdue findings and machines, once per result."""
+    st = R.get("stats")
+    if st is None:
+        pyr = {str(n): [0, set()] for n in (1, 2, 3, 4)}
+        up = down = od = 0
+        for d, F, e in R["trip"]:
+            pyr[str(e["p"])][0] += 1
+            pyr[str(e["p"])][1].add(d["asset"])
+            if d.get("p"):
+                if e["p"] < d["p"]:
+                    up += 1
+                elif e["p"] > d["p"]:
+                    down += 1
+            if e["due"] and e["due"] < now:
+                od += 1
+        st = R["stats"] = {"pyramid": {k: [v[0], len(v[1])] for k, v in pyr.items()}, "compare": {"up": up, "down": down, "same": len(R["trip"]) - up - down},
+                           "overdueFindings": od, "machines": len({d["asset"] for d, F, e in R["trip"]})}
+    return st
+
+
 def _q_warm(D, A, base):
-    """The saved model's list for every team, ready before anyone asks."""
+    """The saved model's list for every team, with Home's figures, ready before anyone asks (v4.47: the figures too)."""
     M = work.model_normal(D["model"])
     for team in _q_teams(D):
-        _q_groups(D, _q_result(D, A, base, team, base["now"], M), base["now"], True)
+        R = _q_result(D, A, base, team, base["now"], M)
+        _q_groups(D, R, base["now"], True)
+        _q_stats(R, base["now"])
 
 
 def q_warm_loop():
@@ -777,8 +830,8 @@ def q_warm_loop():
                 elif live["keys"] != keys:
                     if _q_due(live["keys"], keys):
                         _q_build_live(_q_why(live["keys"], keys))
-                elif rules.now_ms() - live["base"]["now"] > STALE_MS:
-                    _q_build_live("the clock moved on")
+                elif _q_clock_due(live["base"]["now"]):
+                    _q_build_live(_q_clock_why(live["base"]["now"]))
         except HTTPException:
             pass                                # no KEV list yet, or the tables are not in use: nothing to answer
         except Exception as e:
@@ -821,22 +874,7 @@ def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev
     who = None
     if A:
         who = {b: sum(g["ax"][b] for g in rows) for b in ("will", "blocked", "manual", "done")}
-    st = R.get("stats")
-    if st is None:
-        pyr = {str(n): [0, set()] for n in (1, 2, 3, 4)}
-        up = down = od = 0
-        for d, F, e in trip:
-            pyr[str(e["p"])][0] += 1
-            pyr[str(e["p"])][1].add(d["asset"])
-            if d.get("p"):
-                if e["p"] < d["p"]:
-                    up += 1
-                elif e["p"] > d["p"]:
-                    down += 1
-            if e["due"] and e["due"] < now:
-                od += 1
-        st = R["stats"] = {"pyramid": {k: [v[0], len(v[1])] for k, v in pyr.items()}, "compare": {"up": up, "down": down, "same": len(trip) - up - down},
-                           "overdueFindings": od, "machines": len({d["asset"] for d, F, e in trip})}
+    st = _q_stats(R, now)
     out = {"team": team, "at": now, "preset": M["preset"], "automox": A is not None, "updating": upd,
            "counts": {str(n): sum(1 for g in G if g["p"] == n) for n in (1, 2, 3, 4)}, "overdueFixes": sum(1 for g in G if g["overdue"]),
            "totalFixes": len(G), "filtered": len(rows), "rows": [work.row_out(g) for g in rows[:max(0, min(shown, 2000))]],

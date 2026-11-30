@@ -307,7 +307,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
                 <option value="">Auto</option><option value="light">Clean</option><option value="dark">Slate</option><option value="soc">SOC</option>
             </select></label>
         <span id="who" class="who hide-sm"></span>
-        <a class="btn sm" href="./" title="The classic site: every page and setting is still there">Classic site <i data-ic="b-arrow-square-out"></i></a>
+        <a class="btn sm" id="nx-classic" href="./" title="The classic site: every page and setting is still there">Classic site <i data-ic="b-arrow-square-out"></i></a>
     </div>
     <nav class="steps" aria-label="Workflow">
         <div class="wrap steps-in" id="steps"></div>
@@ -347,7 +347,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.46.4"></script>
+<script src="app.js?v=4.47.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -357,6 +357,10 @@ const ic = (n, cls = '') => `<svg class="icn ${cls}" viewBox="0 0 256 256" aria-
 // CyberView new look (v4.39.0). Four steps: 1 Data, 2 Machines, 3 Priority model, 4 Work list.
 // Everything is read from, and every edit is saved to, the same store as the classic site (app.js).
 // The only thing of its own is the priority model (gov_priority_model): the classic pages never read it.
+// v4.47: on a server this page is the front page and the classic site is at classic/; a copy without a server (files on
+// disk, or the demo) keeps the classic site at the top and this page in new/. Addresses are relative to <base href="../">.
+const CLASSIC = /\/new\/(index\.html)?$/.test(location.pathname) ? './' : 'classic/';
+document.addEventListener('DOMContentLoaded', () => { const a = document.getElementById('nx-classic'); if (a) a.setAttribute('href', CLASSIC); });
 // =====================================================================================================
 
 // The classic app, used headless: its data methods (getVulnData, scopedData, planBuckets, stale, healthRows) and its
@@ -370,7 +374,7 @@ class NewApp extends App {
     renderVulnDashboard() { }
     updateGlobalBadges() { }        // the classic sidebar's counters
     restale() { UI.refresh(); }     // Automox arrived: the Seen by and Not seen lists change
-    openAISettings() { StorageService.toast('AI settings are on the classic site: ⚙ AI Settings. Opening it in a new tab.'); window.open('./', '_blank', 'noopener'); }
+    openAISettings() { StorageService.toast('AI settings are on the classic site: ⚙ AI Settings. Opening it in a new tab.'); window.open(CLASSIC, '_blank', 'noopener'); }
 }
 
 // ------------------------------------------------------------------ the priority model
@@ -557,7 +561,7 @@ const UI = {
     paintFoot() {
         const f = document.getElementById('nx-foot'); if (!f) return;
         const src = StorageService.mode !== 'server' ? 'data in this browser' : this.q.state === 'on' ? 'priorities worked out by the server' : this.q.state === 'unknown' ? 'server' : 'priorities worked out in this browser' + (this.q.reason ? ': ' + this.q.reason : ' (the server\'s answers are not available)');
-        f.textContent = `CyberView v${APP_VERSION} · ${APP_VERSION_DATE} · new look (preview); the classic site runs the same release · ${src}`;
+        f.textContent = `CyberView v${APP_VERSION} · ${APP_VERSION_DATE} · the classic site (top right) runs the same release · ${src}`;
     },
     fromHash() {
         const h = (location.hash || '').replace('#', ''), v = ['home', 'data', 'machines', 'model', 'work'].includes(h) ? h : 'home';
@@ -929,7 +933,7 @@ const UI = {
         const days = id === 'cyberview' ? '' : `<h3 class="mt">Due dates <span class="small muted" style="font-weight:400">(days from first found, or from go-live for older findings${id === 'kev' ? ', or from the date CISA listed it' : ''})</span></h3>
             <div class="daysrow">${[1, 2, 3, 4].map(p => `<div><label for="d${p}">P${p} · ${esc(P.words[p])}</label><input id="d${p}" class="in" type="number" min="1" max="3650" value="${M.days[id][p]}" oninput="UI.setDays(${p}, this.value)"></div>`).join('')}</div>`;
         let body = '';
-        if (id === 'cyberview') body = `<div class="note">These are the rules the classic site uses (finding urgency × machine tier, internet-facing steps, due dates and backlog). They are changed in <a href="./">the classic site</a> → Organisation setup → Status rules, so both sites always agree.</div>`;
+        if (id === 'cyberview') body = `<div class="note">These are the rules the classic site uses (finding urgency × machine tier, internet-facing steps, due dates and backlog). They are changed in <a href="${CLASSIC}">the classic site</a> → Organisation setup → Status rules, so both sites always agree.</div>`;
         else if (id === 'ssvc') {
             const T = PriorityModel.SSVC, cell = (e, a, t) => ['low', 'medium', 'high'].map(m => { const o = T.get(`${e},${a},${t},${m}`); return `<td>${o === 'act' ? '<strong>Act</strong>' : o === 'attend' ? 'Attend' : o === 'track*' ? 'Track*' : 'Track'}</td>`; }).join('');
             body = `<div class="note mb">How CyberView answers CISA's four questions from the data it holds (an approximation, as any tool's is):<br>
@@ -1203,7 +1207,7 @@ const UI = {
             + `<div class="dbody">
             <div class="card pad howto"><h2>${ic('b-list-checks')} What to do</h2><ol style="margin:0; padding-left:0; list-style:none; display:grid; gap:8px">${steps.map((t, i) => `<li><span class="step-n">${i + 1}</span>${t}</li>`).join('')}</ol>
                 <div class="row mt">${can ? `<button class="btn primary" onclick="UI.trackForm()">${ic('b-list-checks')} Track this fix</button>` : ''}<button class="btn" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button>
-                    <a class="btn" href="./?open=qid:${encodeURIComponent(rep.qid)}${Demo.ON ? '&demo' : ''}" target="_blank" rel="noopener" title="Risk acceptance (with approver, reason and expiry) is on the classic fix page">Accept risk on the classic site ${ic('b-arrow-square-out')}</a></div>
+                    <a class="btn" href="${CLASSIC}?open=qid:${encodeURIComponent(rep.qid)}${Demo.ON ? '&demo' : ''}" target="_blank" rel="noopener" title="Risk acceptance (with approver, reason and expiry) is on the classic fix page">Accept risk on the classic site ${ic('b-arrow-square-out')}</a></div>
                 ${tk.length ? `<p class="small" style="margin:10px 0 0">${ic('b-list-checks')} Already tracked: ${tk.map(t => `<strong>${esc(t.id)}</strong> ${esc(t.title)} · ${esc(t.status)}${t.assignee ? ' · ' + esc(t.assignee) : ''}${t.due ? ' · due ' + esc(t.due) : ''}`).join('<br>')}</p>` : ''}
                 <div id="track-box"></div></div>
             <div class="card pad"><h2>${ic('b-info')} The vendor's fix <span class="tiny muted" style="font-weight:400">(Qualys${g.family ? ', for the newest update' : ''})</span></h2>
@@ -1349,7 +1353,7 @@ const UI = {
             <div class="card pad"><h2>${ic('b-chat-circle-text')} Comments (${fmtNum(notes.length)})</h2>
                 ${notes.map(n => `<div class="note-item">${esc(n.text)}<div class="by">${esc(AssetNotes.who(n.by))} · ${esc(String(n.at || '').slice(0, 16).replace('T', ' '))}${n.qid ? ' · on QID ' + esc(n.qid) : ''}</div></div>`).join('') || '<p class="small muted" style="margin:0">No comments yet.</p>'}
                 ${AssetNotes.canWrite() ? `<textarea id="note-text" class="in mt" placeholder="Add a comment for the team (for example: reboots only on Sundays)"></textarea><div class="row" style="margin-top:6px"><button class="btn sm primary" onclick="UI.addNote(${esc(JSON.stringify(name))}, this)">Add comment</button></div>` : ''}</div>
-            <div class="row"><a class="btn" href="./?open=asset:${encodeURIComponent(name)}${Demo.ON ? '&demo' : ''}" target="_blank" rel="noopener">Open on the classic site (risk acceptance, history) ${ic('b-arrow-square-out')}</a></div>
+            <div class="row"><a class="btn" href="${CLASSIC}?open=asset:${encodeURIComponent(name)}${Demo.ON ? '&demo' : ''}" target="_blank" rel="noopener">Open on the classic site (risk acceptance, history) ${ic('b-arrow-square-out')}</a></div>
             </div>`;
     },
     async addNote(name, btn) {
@@ -1489,14 +1493,14 @@ window.onload = async () => {
     if (window.app) return;
     Demo.boot();
     try { await StorageService.init(); }
-    catch (e) { document.getElementById('page').innerHTML = `<div class="card pad"><span class="st bad">✗ CyberView could not start</span><p>${esc(e.message)}</p><p><a href="./">Try the classic site</a></p></div>`; return; }
-    if (StorageService.me && StorageService.me.mustChange) { document.getElementById('page').innerHTML = '<div class="card pad"><h2>Choose a new password first</h2><p><a class="btn primary" href="./">Open the classic site to change it</a></p></div>'; return; }
+    catch (e) { document.getElementById('page').innerHTML = `<div class="card pad"><span class="st bad">✗ CyberView could not start</span><p>${esc(e.message)}</p><p><a href="${CLASSIC}">Try the classic site</a></p></div>`; return; }
+    if (StorageService.me && StorageService.me.mustChange) { document.getElementById('page').innerHTML = '<div class="card pad"><h2>Choose a new password first</h2><p><a class="btn primary" href="' + CLASSIC + '">Open the classic site to change it</a></p></div>'; return; }
     window.app = new NewApp(); app.currentView = 'new';
     app.fillTeamSelects();
     if (Demo.ON && StorageService.mode !== 'server') { try { await Demo.firstLoad(app); } catch (e) { console.error('[Demo]', e); } }
     else if (StorageService.mode === 'server' && UI.canEdit) app.qxApply(true).then(() => UI.refresh()).catch(() => { });     // a finished Qualys sync is applied, as the classic site does
     if (StorageService.mode !== 'server' && !Demo.ON && !StorageService.live().length) {
-        document.getElementById('page').innerHTML = `<div class="card pad"><h2>No data in this browser</h2><p class="t2">This copy has no server and no data yet.</p><p><a class="btn primary" href="new/?demo">Load the ${esc(Demo.ORG)} demo</a> <a class="btn" href="./">Classic site</a></p></div>`;
+        document.getElementById('page').innerHTML = `<div class="card pad"><h2>No data in this browser</h2><p class="t2">This copy has no server and no data yet.</p><p><a class="btn primary" href="new/?demo">Load the ${esc(Demo.ORG)} demo</a> <a class="btn" href="${CLASSIC}">Classic site</a></p></div>`;
         return;
     }
     await UI.start();

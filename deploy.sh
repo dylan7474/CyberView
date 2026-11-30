@@ -8,8 +8,13 @@
 #   ./deploy.sh --cert-names a,b     extra host names / IPs for the self-signed certificate (then delete ./certs to remake it)
 #   ./deploy.sh --install-docker     Debian only: install docker.io + compose from Debian's repo first
 #   ./deploy.sh status | logs        show state / follow logs
-#   ./deploy.sh backup               dump the database to ./backups/
-#   ./deploy.sh restore FILE [--yes] load a dump made by "backup"
+#   ./deploy.sh backup [--no-keys]   dump the database to ./backups/, plus the API settings (Qualys, Automox, sync
+#                                    schedules) locked with a passphrase you type, in FILE.keys.enc beside it
+#                                    (the automatic backup before each update is the database only)
+#   ./deploy.sh restore FILE [--yes] load a dump made by "backup"; if FILE.keys.enc is beside it, offers to put the
+#                                    API settings back into .env too (asks the passphrase first, nothing changes if wrong)
+#        [--no-keys]                 the data only      [--keys-only]  the API settings only, data untouched
+#        [--no-sync]                 Qualys and Automox syncs switched off here (a test copy must not compete with the live server)
 #   ./deploy.sh users list | add NAME [--role viewer|editor|admin] | passwd NAME | role NAME ROLE | disable|enable|unlock|remove NAME
 #   ./deploy.sh stop                 stop the containers (data kept)
 #   ./deploy.sh automox              Automox patch data (read-only): show the setting
@@ -50,7 +55,7 @@ while [ $# -gt 0 ]; do
     --http-port) HTTP_ARG="${2:?--http-port needs a number}"; shift ;;
     --cert-names) NAMES_ARG="${2:?--cert-names needs names or IPs, comma separated}"; shift ;;
     deploy|status|logs|backup|restore|users|stop|clean|automox|qualys) CMD="$1" ;;
-    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
     *) ARGS+=("$1") ;;
   esac
   shift
@@ -105,13 +110,69 @@ set -a; . ./.env; set +a
 
 db_running() { [ -n "$($DC ps -q db 2>/dev/null)" ] && [ "$($DC ps --status running -q db 2>/dev/null | wc -l)" -gt 0 ]; }
 
+# v4.46.1: the API settings that travel with a backup (never the database password, ports, listen address or certificate
+# names: those belong to the server the backup is restored on)
+KEYS_RE='^(AUTOMOX_|QUALYS_|EOL_|REDHAT_|EPSS_|KEV_)[A-Z0-9_]*='
+KEYS_HEAD='# CyberView API settings'
+
+# do_backup [keys]: with "keys", the API settings go into FILE.keys.enc, locked with a passphrase asked for first
 do_backup() {
   mkdir -p backups
-  local f="backups/qualys-$(date +%Y%m%d-%H%M%S).sql.gz"
+  local stamp f kf p1="" p2=""
+  stamp="$(date +%Y%m%d-%H%M%S)"; f="backups/qualys-$stamp.sql.gz"; kf="backups/qualys-$stamp.keys.enc"
+  if [ "${1:-}" = keys ]; then
+    if ! grep -qE "$KEYS_RE" .env; then say "no API settings in .env: the backup is the database only"; set -- ""
+    else
+      [ -t 0 ] || die "a backup with the API settings asks for a passphrase: run it in a terminal, or add --no-keys"
+      read -r -s -p "Passphrase to lock the API settings (12+ characters, not shown; needed to restore them): " p1; echo
+      [ ${#p1} -ge 12 ] || die "the passphrase must be at least 12 characters; nothing written"
+      read -r -s -p "The same passphrase again: " p2; echo
+      [ "$p1" = "$p2" ] || die "the two passphrases differ; nothing written"
+    fi
+  fi
   $DC exec -T db mariadb-dump --single-transaction --routines qualys | gzip > "$f"
   [ -s "$f" ] && gzip -t "$f" || { rm -f "$f"; die "backup failed"; }
+  chmod 600 "$f"
   say "backup written: $f ($(du -h "$f" | cut -f1))"
+  if [ "${1:-}" = keys ]; then
+    ( umask 077
+      { echo "$KEYS_HEAD, $(date -u +%Y-%m-%dT%H:%M:%SZ), from $(hostname)"; grep -E "$KEYS_RE" .env; } \
+        | CV_PASS="$p1" openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:CV_PASS -out "$kf" ) || { rm -f "$kf"; die "could not lock the API settings (openssl); the database backup is kept"; }
+    unset p1 p2
+    say "API settings written, locked: $kf ($(grep -cE "$KEYS_RE" .env) settings: $(grep -oE "$KEYS_RE" .env | tr -d = | tr '\n' ' '))"
+    say "keep the passphrase somewhere safe (a password manager): without it the settings cannot be restored"
+  fi
   ls -1t backups/qualys-*.sql.gz 2>/dev/null | tail -n +15 | xargs -r rm -f   # keep the newest 14
+  for k in backups/qualys-*.keys.enc; do [ -e "$k" ] && [ ! -f "${k%.keys.enc}.sql.gz" ] && rm -f "$k"; done; true   # and their settings
+}
+
+# v4.46.1: read .env again before the app is (re)created. This script loaded .env into its own environment at the start,
+# and Docker Compose prefers those values over the file: without this, a key changed, restored or removed while the script
+# runs (automox key/off, qualys pass/off, restore) only reached the app at the NEXT ./deploy.sh.
+reload_env() {
+  local v
+  for v in $(compgen -v | grep -E '^(AUTOMOX_|QUALYS_|EOL_|REDHAT_|EPSS_|KEV_)'); do unset "$v"; done
+  set -a; . ./.env; set +a
+}
+
+# unlock_keys FILE.keys.enc OUT: asks the passphrase; OUT gets the settings, or the script stops and nothing has changed
+unlock_keys() {
+  local kf="$1" out="$2" p
+  [ -t 0 ] || die "restoring the API settings asks for the passphrase: run it in a terminal, or add --no-keys"
+  read -r -s -p "Passphrase for $kf (not shown): " p; echo
+  if ! CV_PASS="$p" openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:CV_PASS -in "$kf" -out "$out" 2>/dev/null \
+     || ! head -1 "$out" | grep -q "^$KEYS_HEAD" || grep -vE "$KEYS_RE" "$out" | grep -qv "^$KEYS_HEAD"; then
+    rm -f "$out"; die "wrong passphrase (or not a CyberView settings file): nothing changed"
+  fi
+  unset p
+}
+
+# apply_keys FILE [nosync]: the API settings in .env become the backup's (other lines kept; the old .env saved first)
+apply_keys() {
+  local src="$1" b="backups/env-before-restore-$(date +%Y%m%d-%H%M%S)"
+  ( umask 077; cp .env "$b"; { grep -vE "$KEYS_RE" .env; grep -E "$KEYS_RE" "$src"; } > .env.new ) && mv .env.new .env && chmod 600 .env
+  if [ "${2:-}" = nosync ]; then setenv AUTOMOX_SYNC_HOURS 0; setenv QUALYS_SYNC_HOUR ""; say "Qualys and Automox scheduled syncs switched OFF here (--no-sync)"; fi
+  say "API settings restored into .env: $(grep -oE "$KEYS_RE" "$src" | tr -d = | tr '\n' ' ')(the previous .env is in $b)"
 }
 
 # --- leftovers of older deployments ------------------------------------------
@@ -212,19 +273,36 @@ case "$CMD" in
   status) $DC ps ;;
   logs) $DC logs -f --tail 100 ;;
   stop) $DC stop ;;
-  backup) db_running || die "the database is not running"; do_backup ;;
+  backup)
+    db_running || die "the database is not running"
+    if [[ " ${ARGS[*]} " == *" --no-keys "* ]]; then do_backup; else do_backup keys; fi ;;
   restore)
-    f="${ARGS[0]:-}"; [ -f "$f" ] || die "usage: ./deploy.sh restore backups/FILE.sql.gz [--yes]"
-    db_running || die "the database is not running (run ./deploy.sh first)"
-    if [[ " ${ARGS[*]} " != *" --yes "* ]]; then read -r -p "This REPLACES all portal data with $f. Type yes: " a; [ "$a" = yes ] || die "cancelled"; fi
-    say "taking a safety backup first"; do_backup
-    gzip -dc "$f" | $DC exec -T db mariadb qualys
-    $DC restart app
-    wait_healthy
-    say "restored from $f"
+    f="${ARGS[0]:-}"; [ -f "$f" ] || die "usage: ./deploy.sh restore backups/FILE.sql.gz [--yes] [--no-keys | --keys-only] [--no-sync]"
+    kf="${f%.sql.gz}.keys.enc"; has() { [[ " ${ARGS[*]} " == *" $1 "* ]]; }
+    has --keys-only && has --no-keys && die "--keys-only and --no-keys together restore nothing"
+    keys=0
+    if has --keys-only; then [ -f "$kf" ] || die "no API settings file beside $f (expected $kf)"; keys=1
+    elif [ -f "$kf" ] && ! has --no-keys; then
+      if [ -t 0 ]; then read -r -p "$kf holds API settings (Qualys, Automox, sync schedules). Restore them into .env too? [Y/n] " a; [ "${a:-y}" = n ] || [ "${a:-y}" = N ] || keys=1
+      else say "not in a terminal: the API settings are not restored (no one to type the passphrase)"; fi
+    fi
+    tmp=""
+    if [ "$keys" = 1 ]; then tmp="$(umask 077; mktemp)"; trap 'rm -f "$tmp"' EXIT; unlock_keys "$kf" "$tmp"; fi    # before anything changes
+    if ! has --keys-only; then
+      db_running || die "the database is not running (run ./deploy.sh first)"
+      if ! has --yes; then read -r -p "This REPLACES all portal data with $f. Type yes: " a; [ "$a" = yes ] || die "cancelled"; fi
+      say "taking a safety backup first"; do_backup
+      gzip -dc "$f" | $DC exec -T db mariadb qualys
+    fi
+    if [ "$keys" = 1 ]; then apply_keys "$tmp" "$(has --no-sync && echo nosync)"; rm -f "$tmp"
+    elif has --no-sync; then setenv AUTOMOX_SYNC_HOURS 0; setenv QUALYS_SYNC_HOUR ""; say "Qualys and Automox scheduled syncs switched OFF here (--no-sync)"; fi
+    reload_env
+    if [ -n "$($DC ps -q app 2>/dev/null)" ]; then $DC up -d --force-recreate app >/dev/null; wait_healthy     # recreated: it reads .env again
+    else say "start it with ./deploy.sh"; fi
+    if has --keys-only; then say "API settings restored from $kf (data untouched)"; else say "restored from $f"; fi
     ;;
   automox)
-    app_restart() { if [ -n "$($DC ps -q app 2>/dev/null)" ]; then say "restarting the app with the new setting"; $DC up -d app >/dev/null; wait_healthy; else say "saved; it takes effect on the next ./deploy.sh"; fi; }
+    app_restart() { reload_env; if [ -n "$($DC ps -q app 2>/dev/null)" ]; then say "restarting the app with the new setting"; $DC up -d app >/dev/null; wait_healthy; else say "saved; it takes effect on the next ./deploy.sh"; fi; }
     case "${ARGS[0]:-show}" in
       show)
         if grep -q '^AUTOMOX_API_KEY=.' .env; then say "Automox: key set (not shown)"; else say "Automox: no key (./deploy.sh automox key)"; fi
@@ -249,7 +327,7 @@ case "$CMD" in
     esac
     ;;
   qualys)
-    app_restart() { if [ -n "$($DC ps -q app 2>/dev/null)" ]; then say "restarting the app with the new setting"; $DC up -d app >/dev/null; wait_healthy; else say "saved; it takes effect on the next ./deploy.sh"; fi; }
+    app_restart() { reload_env; if [ -n "$($DC ps -q app 2>/dev/null)" ]; then say "restarting the app with the new setting"; $DC up -d app >/dev/null; wait_healthy; else say "saved; it takes effect on the next ./deploy.sh"; fi; }
     b64() { printf '%s' "$1" | base64 -w0; }
     unb64() { printf '%s' "$1" | base64 -d 2>/dev/null; }
     case "${ARGS[0]:-show}" in

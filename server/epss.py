@@ -33,6 +33,7 @@ except ValueError:
     HOURS = 24
 BATCH = 100                       # CVEs per request: keep each URL and reply small
 GAP = 0.5                         # seconds between requests: be polite to a free service
+RETRY_PAUSES = [5, 20, 60]        # v4.46.4: a failed batch is tried again after these pauses (seconds)
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$")
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS epss_cve (
@@ -144,20 +145,30 @@ def _run(user):
         with _conn_ctx() as c, c.cursor() as cur:
             cves = sorted(_all_cves(cur))
         chunks = [cves[i:i + BATCH] for i in range(0, len(cves), BATCH)] or [[]]
+        retried = 0
         for chunk in chunks:
-            try:
-                fresh = fetch_chunk(chunk)
-                with _conn_ctx() as c, c.cursor() as cur:
-                    for cve, val in fresh.items():
-                        _put(cur, cve, val)
-                ok += len(fresh)
-            except Exception as e:
-                label = chunk[0] if chunk else "no CVEs"
-                failed.append(f"{label}…: {type(e).__name__}: {str(e)[:120]}")
+            # v4.46.4: FIRST sometimes drops a connection (seen: SSL UNEXPECTED_EOF on ~15 of 270 requests in one run);
+            # try a failed batch again after a pause before giving up on it until the next run
+            for attempt, pause in enumerate(RETRY_PAUSES + [None]):
+                try:
+                    fresh = fetch_chunk(chunk)
+                    with _conn_ctx() as c, c.cursor() as cur:
+                        for cve, val in fresh.items():
+                            _put(cur, cve, val)
+                    ok += len(fresh)
+                    retried += 1 if attempt else 0
+                    break
+                except Exception as e:
+                    if pause is None:
+                        label = chunk[0] if chunk else "no CVEs"
+                        failed.append(f"{label}…: {type(e).__name__}: {str(e)[:120]}")
+                    else:
+                        _job["note"] = f"FIRST dropped a request; trying again in {pause} s"
+                        time.sleep(pause)
             _job["count"] = ok
             time.sleep(GAP)
         with _conn_ctx() as c, c.cursor() as cur:
-            _put(cur, "meta:last", {"at": now_iso(), "by": user, "ok": ok, "cves": len(cves),
+            _put(cur, "meta:last", {"at": now_iso(), "by": user, "ok": ok, "cves": len(cves), "retried": retried,
                                     "seconds": round(time.time() - t0), "failed": failed[:20]})
         if _audit and user != "schedule":
             try:

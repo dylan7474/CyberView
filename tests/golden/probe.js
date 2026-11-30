@@ -87,6 +87,30 @@
             slaDefault: { t1: sla.t1, t2: sla.t2, t3: sla.t3, t4: sla.t4 } };
     };
 
+    // v4.46: what the server's work (server/work.py, /api/q/workvectors and /api/q/work) must reproduce, on the new site,
+    // for every team and preset: per finding the model's answer and the Automox plan; per team the Work list rows
+    window.goldenWork = async function (teams) {
+        const vec = {}, rows = {};
+        const saved = UI.saved;
+        for (const t of teams) {
+            UI.team = t; UI.stale = true;
+            const D = await UI.load();
+            for (const p of PriorityModel.PRESETS) {
+                const M = { ...structuredClone(saved), preset: p.id };
+                const sc = UI.scored(M, D), k = `${t}|${p.id}`;
+                vec[k] = sc.map(x => { const a = D.plan && D.plan.get(x.d.asset + '|' + x.d.qid);
+                    return `${x.d.k}|P${x.e.p}|${x.e.score}|${Math.round(x.e.due)}|${x.e.word}|${(x.e.why || []).join(';')}|${a ? a.b : ''}|${a ? a.why : ''}`; }).sort();
+                for (const fam of [1, 0]) {
+                    const g = UI.groups(sc, D, !!fam);
+                    rows[`${k}|${fam}`] = { total: g.length, counts: Object.fromEntries([1, 2, 3, 4].map(n => [String(n), g.filter(x => x.p === n).length])),
+                        overdueFixes: g.filter(x => x.overdue).length, findings: sc.length,
+                        rows: g.map(x => `${x.key}|P${x.p}|${x.score}|${x.machines.size}|${x.items.length}|${x.overdue}|${x.due && isFinite(x.due) ? Math.round(x.due) : 0}|${x.ax.will},${x.ax.blocked},${x.ax.manual},${x.ax.done}`) };
+                }
+            }
+        }
+        return { vec, rows, automox: !!(UI.data && UI.data.plan) };
+    };
+
     window.goldenNew = async function () {
         const out = { clock: new Date(T()).toISOString(), presets: {} };
         const teams = ['ALL', ...OrgSettings.teams()];

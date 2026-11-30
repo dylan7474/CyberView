@@ -109,6 +109,22 @@ async def capture():
     print(f"fixture: {len(data['localStorage'])} stored collections, {len(data['detections'])} findings, {len(data['qids'])} QIDs; {len(net)} recorded outside answers")
 
 
+# ------------------------------------------------------------------ v4.46: the demo's Automox data (what /api/automox/data answers), for the server run
+AUTOMOX = here("fixture", "automox.json")
+
+
+async def capture_automox():
+    with StaticServer(repo_root()) as base:
+        async with Browser(net=load(NET)) as b:
+            await b.goto(base + "/tests/golden/loader.html?demo&golden", 1)
+            await b.wait_for("window.__loaded", 120)
+            await b.goto(base + "/?demo", 2)
+            await b.wait_for("window.app && StorageService.live().length > 0", 180)
+            pkg = await b.js("fetch('api/automox/data').then(r => r.json())")
+    dump(AUTOMOX, pkg)
+    print(f"Automox fixture: {len(pkg.get('devices') or [])} devices, {len(pkg.get('pending') or [])} waiting patches, {len(pkg.get('policies') or [])} policies")
+
+
 # ------------------------------------------------------------------ the browser probes
 async def probe_pages(b, base, demo):
     q = "?demo" if demo else ""
@@ -224,6 +240,11 @@ async def server(url, update, user, password):
         raise SystemExit(f"could not load KEV/EPSS into the server: {st} {r}")
     print(f"  loaded the recorded outside data into the server: {r.get('kev')} KEV CVEs, {r.get('epss')} EPSS scores")
     ok = bool(ok_kev)
+    # v4.46: the demo's Automox data, so the server's Automox plan can be checked against the browser's
+    st, r = api.call("POST", "/api/admin/automox", load(AUTOMOX))
+    if st != 200:
+        raise SystemExit(f"could not load the Automox fixture into the server (is AUTOMOX_API_KEY set on the test stack?): {st} {r}")
+    print(f"  loaded the recorded Automox data into the server: {r.get('devices')} devices, {r.get('pending')} waiting patches")
     # v4.42 stage 1: the relational tables, rebuilt from the fixture, hold exactly the same (every document and column checked)
     want = {"assets": len(sent.get("gov_asset_register", [])), "findings": len(F["detections"]), "vulns": len(F["qids"]), "tasks": len(sent.get("gov_remediation", [])),
             "notes": len(sent.get("gov_asset_notes", [])), "risk_acceptances": len(sent.get("gov_risk_acceptances", [])), "review_queue": len(sent.get("gov_review_queue", []))}
@@ -298,6 +319,10 @@ async def server(url, update, user, password):
         teams = ["ALL"] + await b.js("OrgSettings.teams()")
         bvec = await b.js(f"goldenVectors({json.dumps(teams)})", 300)
         bconst = await b.js("goldenConstants()")
+        await b.goto(url.rstrip("/") + "/new/", 2)
+        await b.wait_for("window.app && typeof UI !== 'undefined' && UI.saved && UI.data && Epss.ready", 180)
+        await b.js(PROBE)
+        bwork = await b.js(f"goldenWork({json.dumps(teams)})", 600)
         errors = b.errors
     st, sconst = api.call("GET", "/api/q/rules")
     same_c = st == 200 and sconst == bconst
@@ -326,6 +351,37 @@ async def server(url, update, user, password):
     wl_ok = st == 200 and wl["fixes"] == got["classic"]["teams"]["ALL"]["fixes"] and sum(r["findings"] for r in wl["rows"]) == got["classic"]["teams"]["ALL"]["findings"]
     print(f"  {'PASS' if wl_ok else 'FAIL'} server work list: {wl.get('fixes') if isinstance(wl, dict) else st} fixes covering every finding")
     ok &= wl_ok
+    # v4.46: the new site's work on the server = in the browser, for every team and priority model
+    print(f"  {'PASS' if bwork['automox'] else 'FAIL'} the browser had the Automox plan to compare with")
+    ok &= bool(bwork["automox"])
+    presets = sorted({k.split("|")[1] for k in bwork["vec"]})
+    for t in teams:
+        bad = []
+        for pr in presets:
+            k = f"{t}|{pr}"
+            st, sv = api.call("GET", f"/api/q/workvectors?team={urllib.request.quote(t)}&preset={pr}&at={FROZEN_MS}")
+            if st != 200 or sv != bwork["vec"][k]:
+                bad.append(pr)
+                sb, ss = set(bwork["vec"][k]), set(sv if isinstance(sv, list) else [])
+                print(f"     {k}: {len(sb - ss)} browser-only, {len(ss - sb)} server-only ({st})")
+                for x in sorted(sb - ss)[:3]:
+                    print("       browser:", x)
+                for x in sorted(ss - sb)[:3]:
+                    print("       server: ", x)
+            for fam in (1, 0):
+                st, sw = api.call("GET", f"/api/q/work?team={urllib.request.quote(t)}&model={urllib.request.quote(json.dumps({'preset': pr}))}&fam={fam}&shown=2000&at={FROZEN_MS}")
+                want = bwork["rows"][f"{k}|{fam}"]
+                got_rows = [f"{g['key']}|P{g['p']}|{g['score']}|{g['machines']}|{g['findings']}|{g['overdue']}|{int(round(g['due'])) if g.get('due') else 0}|{g['ax']['will']},{g['ax']['blocked']},{g['ax']['manual']},{g['ax']['done']}" for g in (sw.get("rows") or [])] if st == 200 else []
+                same = st == 200 and got_rows == want["rows"] and sw["totalFixes"] == want["total"] and sw["counts"] == want["counts"] and sw["overdueFixes"] == want["overdueFixes"] and sw["findings"] == want["findings"]
+                if not same:
+                    bad.append(f"{pr} rows{' families' if fam else ''}")
+                    for i, (x, y) in enumerate(zip(want["rows"], got_rows)):
+                        if x != y:
+                            print(f"     {k} fam={fam} row {i}: browser {x}\n{' ' * (len(k) + 16)}server  {y}"); break
+                    else:
+                        print(f"     {k} fam={fam}: browser {want['total']} rows {want['counts']}, server {sw.get('totalFixes') if isinstance(sw, dict) else st} rows {sw.get('counts') if isinstance(sw, dict) else ''}")
+        print(f"  {'PASS' if not bad else 'FAIL'} server work = browser work for {t}: {len(presets)} models, {len(bwork['vec'][t + '|cyberview'])} findings (priority, score, due, why, Automox plan) and the Work list rows{': ' + ', '.join(bad) if bad else ''}")
+        ok &= not bad
     ok &= compare("both sites, signed in to the server", got, here("expected", "pages-server.json"), update)
     if errors:
         print("  page errors:", *errors[:8], sep="\n    ")
@@ -334,7 +390,7 @@ async def server(url, update, user, password):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["capture", "check", "server"])
+    ap.add_argument("what", choices=["capture", "capture-automox", "check", "server"])
     ap.add_argument("url", nargs="?")
     ap.add_argument("--update", action="store_true", help="write the current numbers as the expected ones")
     ap.add_argument("--user", default="golden")
@@ -343,6 +399,8 @@ def main():
     a = ap.parse_args()
     if a.what == "capture":
         asyncio.run(capture()); return
+    if a.what == "capture-automox":
+        asyncio.run(capture_automox()); return
     if a.what == "check":
         print("Golden numbers, no server:")
         ok = asyncio.run(check(a.update))

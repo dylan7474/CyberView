@@ -15,10 +15,11 @@
   },
   "notSeen": {
    "counts": {
-    "ALL": 6,
+    "ALL": 4,
+    "automox": 10,
     "qualys": 6
    },
-   "list": 6
+   "list": 13
   },
   "register": {
    "all": 234,
@@ -201,7 +202,12 @@
     },
     "machines": 195,
     "overdue": 25,
-    "plan": null,
+    "plan": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 445,
+     "will": 199
+    },
     "topFixes": [
      "910028|P1|7|2026-10-29",
      "910030|P1|5|2026-10-30",
@@ -262,7 +268,12 @@
     },
     "machines": 59,
     "overdue": 9,
-    "plan": null,
+    "plan": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 200,
+     "will": 0
+    },
     "topFixes": [
      "910030|P1|4|2026-10-30",
      "910028|P1|1|2026-11-02",
@@ -317,7 +328,12 @@
     },
     "machines": 10,
     "overdue": 1,
-    "plan": null,
+    "plan": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 18,
+     "will": 0
+    },
     "topFixes": [
      "910036|P1|2|2026-12-12",
      "910035|P1|1|2026-12-12",
@@ -372,7 +388,12 @@
     },
     "machines": 111,
     "overdue": 13,
-    "plan": null,
+    "plan": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 154,
+     "will": 199
+    },
     "topFixes": [
      "910028|P1|5|2026-10-29",
      "910021|P1|24|2026-12-12",
@@ -425,7 +446,12 @@
     },
     "machines": 7,
     "overdue": 0,
-    "plan": null,
+    "plan": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 35,
+     "will": 0
+    },
     "topFixes": [
      "910024|P1|4|2026-12-12",
      "910007|P1|2|2026-12-12",
@@ -453,7 +479,7 @@
    "noteam": 0,
    "notier": 23,
    "queue": 8,
-   "unseen": 6
+   "unseen": 13
   },
   "presets": {
    "ALL|custom": {
@@ -478,7 +504,12 @@
      "910003|P1|34|2026-10-20",
      "910025|P1|21|2026-10-20"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 445,
+     "will": 199
+    }
    },
    "ALL|cvss": {
     "byP": {
@@ -502,7 +533,12 @@
      "f:Ubuntu Security Update for linux-image|P2|46|2026-11-12",
      "910041|P2|33|2026-11-12"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 445,
+     "will": 199
+    }
    },
    "ALL|cyberview": {
     "byP": {
@@ -526,7 +562,12 @@
      "910035|P1|1|2026-12-12",
      "910023|P1|20|2026-12-12"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 445,
+     "will": 199
+    }
    },
    "ALL|epss": {
     "byP": {
@@ -550,7 +591,12 @@
      "910003|P2|34|2026-11-12",
      "910025|P2|21|2026-11-12"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 445,
+     "will": 199
+    }
    },
    "ALL|kev": {
     "byP": {
@@ -574,7 +620,12 @@
      "910030|P1|5|2026-10-30",
      "910033|P1|2|2026-10-27"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 445,
+     "will": 199
+    }
    },
    "ALL|qds": {
     "byP": {
@@ -598,7 +649,12 @@
      "f:Ubuntu Security Update for linux-image|P1|46|2026-10-28",
      "f:Red Hat Update for kernel|P1|33|2026-10-28"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 445,
+     "will": 199
+    }
    },
    "ALL|ssvc": {
     "byP": {
@@ -622,7 +678,12 @@
      "910003|P2|34|2026-10-27",
      "f:Ubuntu Security Update for linux-image|P2|46|2026-10-27"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 445,
+     "will": 199
+    }
    },
    "Corporate IT|custom": {
     "byP": {
@@ -645,7 +706,12 @@
      "910012|P3|13|2027-01-11",
      "910018|P4|8|2027-05-12"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 200,
+     "will": 0
+    }
    },
    "Corporate IT|cvss": {
     "byP": {
@@ -669,7 +735,12 @@
      "910041|P2|6|2026-11-12",
      "910030|P2|4|2026-11-15"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 200,
+     "will": 0
+    }
    },
    "Corporate IT|cyberview": {
     "byP": {
@@ -693,7 +764,12 @@
      "910000|P3|29|2027-01-11",
      "910041|P3|6|2027-01-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 200,
+     "will": 0
+    }
    },
    "Corporate IT|epss": {
     "byP": {
@@ -717,7 +793,12 @@
      "910015|P3|14|2027-01-11",
      "910018|P3|8|2027-02-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 200,
+     "will": 0
+    }
    },
    "Corporate IT|kev": {
     "byP": {
@@ -739,7 +820,12 @@
      "910032|P4|18|2027-04-11",
      "910015|P4|14|2027-04-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 200,
+     "will": 0
+    }
    },
    "Corporate IT|qds": {
     "byP": {
@@ -763,7 +849,12 @@
      "910003|P3|22|2027-01-11",
      "910000|P3|29|2027-01-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 200,
+     "will": 0
+    }
    },
    "Corporate IT|ssvc": {
     "byP": {
@@ -786,7 +877,12 @@
      "910032|P4|18|2027-01-11",
      "910015|P4|14|2027-01-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 200,
+     "will": 0
+    }
    },
    "Network|custom": {
     "byP": {
@@ -806,7 +902,12 @@
      "910042|P3|9|2027-01-11",
      "910044|P3|1|2027-01-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 18,
+     "will": 0
+    }
    },
    "Network|cvss": {
     "byP": {
@@ -826,7 +927,12 @@
      "910022|P3|1|2027-01-11",
      "910044|P4|1|2027-04-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 18,
+     "will": 0
+    }
    },
    "Network|cyberview": {
     "byP": {
@@ -846,7 +952,12 @@
      "910042|P3|9|2027-01-11",
      "910044|P3|1|2027-01-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 18,
+     "will": 0
+    }
    },
    "Network|epss": {
     "byP": {
@@ -865,7 +976,12 @@
      "f:Ubuntu Security Update for linux-image|P4|1|2027-04-11",
      "910044|P4|1|2027-04-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 18,
+     "will": 0
+    }
    },
    "Network|kev": {
     "byP": {
@@ -884,7 +1000,12 @@
      "910022|P4|1|2027-04-11",
      "910044|P4|1|2027-04-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 18,
+     "will": 0
+    }
    },
    "Network|qds": {
     "byP": {
@@ -903,7 +1024,12 @@
      "910042|P4|9|2027-04-11",
      "910044|P4|1|2027-04-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 18,
+     "will": 0
+    }
    },
    "Network|ssvc": {
     "byP": {
@@ -922,7 +1048,12 @@
      "f:Ubuntu Security Update for linux-image|P4|1|2027-01-11",
      "910044|P4|1|2027-01-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 18,
+     "will": 0
+    }
    },
    "Platform|custom": {
     "byP": {
@@ -946,7 +1077,12 @@
      "910025|P1|21|2026-10-20",
      "910027|P1|12|2026-10-20"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 154,
+     "will": 199
+    }
    },
    "Platform|cvss": {
     "byP": {
@@ -970,7 +1106,12 @@
      "910041|P2|27|2026-11-12",
      "f:Red Hat Update for kernel|P2|27|2026-11-12"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 154,
+     "will": 199
+    }
    },
    "Platform|cyberview": {
     "byP": {
@@ -994,7 +1135,12 @@
      "910021|P1|24|2026-12-12",
      "910012|P1|7|2026-12-12"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 154,
+     "will": 199
+    }
    },
    "Platform|epss": {
     "byP": {
@@ -1018,7 +1164,12 @@
      "910027|P2|12|2026-11-12",
      "910000|P2|10|2026-11-12"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 154,
+     "will": 199
+    }
    },
    "Platform|kev": {
     "byP": {
@@ -1042,7 +1193,12 @@
      "910003|P2|12|2026-10-28",
      "910000|P2|10|2026-10-28"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 154,
+     "will": 199
+    }
    },
    "Platform|qds": {
     "byP": {
@@ -1066,7 +1222,12 @@
      "910021|P2|24|2026-11-12",
      "910015|P2|2|2026-11-13"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 154,
+     "will": 199
+    }
    },
    "Platform|ssvc": {
     "byP": {
@@ -1090,7 +1251,12 @@
      "f:Red Hat Update for kernel|P2|27|2026-10-27",
      "910033|P2|2|2026-10-27"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 108,
+     "done": 0,
+     "manual": 154,
+     "will": 199
+    }
    },
    "Security|custom": {
     "byP": {
@@ -1113,7 +1279,12 @@
      "910044|P4|3|2027-04-11",
      "f:Ubuntu Security Update for linux-image|P4|2|2027-04-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 35,
+     "will": 0
+    }
    },
    "Security|cvss": {
     "byP": {
@@ -1135,7 +1306,12 @@
      "910022|P3|2|2027-01-11",
      "910044|P4|3|2027-04-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 35,
+     "will": 0
+    }
    },
    "Security|cyberview": {
     "byP": {
@@ -1158,7 +1334,12 @@
      "910042|P4|3|2027-04-11",
      "910044|P4|3|2027-04-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 35,
+     "will": 0
+    }
    },
    "Security|epss": {
     "byP": {
@@ -1181,7 +1362,12 @@
      "910044|P4|3|2027-04-11",
      "f:Ubuntu Security Update for linux-image|P4|2|2027-04-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 35,
+     "will": 0
+    }
    },
    "Security|kev": {
     "byP": {
@@ -1202,7 +1388,12 @@
      "910022|P4|2|2027-04-11",
      "910044|P4|3|2027-04-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 35,
+     "will": 0
+    }
    },
    "Security|qds": {
     "byP": {
@@ -1225,7 +1416,12 @@
      "910042|P4|3|2027-04-11",
      "910044|P4|3|2027-04-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 35,
+     "will": 0
+    }
    },
    "Security|ssvc": {
     "byP": {
@@ -1247,11 +1443,17 @@
      "910026|P4|2|2027-01-11",
      "f:Ubuntu Security Update for linux-image|P4|2|2027-01-11"
     ],
-    "whoFixes": null
+    "whoFixes": {
+     "blocked": 0,
+     "done": 0,
+     "manual": 35,
+     "will": 0
+    }
    }
   },
   "seenBy": {
-   "seen": 8
+   "missing:automox": 1,
+   "seen": 7
   },
   "trend": {
    "last": {

@@ -404,6 +404,19 @@ st, r = admin.call("GET", "/api/admin/relational")
 check("the reads come from the relational tables", st == 200 and r.get("reads") == "relational", r)
 check("relational check is for administrators only", ed.call("POST", "/api/admin/relational/verify")[0] == 403)
 
+# v4.47.2: two risk acceptances with the same id (a bulk acceptance could make one) no longer switch the relational tables off
+ra2 = [{"id": "RA-1", "asset": "a1", "status": "Risk Accepted", "scope": "asset", "qids": []}, {"id": "RA-1", "asset": "a2", "status": "Risk Accepted", "scope": "asset", "qids": []},
+       {"id": "RA-1-2", "asset": "a3", "status": "Open", "scope": "asset", "qids": []}, {"asset": "a4", "status": "Open", "scope": "asset", "qids": []}]
+st, r = admin.call("PUT", "/api/collections/gov_risk_acceptances", {"data": ra2, "baseRevision": None})
+got = [x.get("id") for x in admin.call("GET", "/api/state")[1]["gov_risk_acceptances"]["data"]]
+check("risk acceptances: a repeated or missing id is given its own when saved", st == 200 and got == ["RA-1", "RA-1-3", "RA-1-2", "RA-row-4"], got)
+st, r = admin.call("POST", "/api/restore", {"riskAcceptances": ra2})
+got = [x.get("id") for x in admin.call("GET", "/api/state")[1]["gov_risk_acceptances"]["data"]]
+check("risk acceptances: and when restored from a backup", st == 200 and got == ["RA-1", "RA-1-3", "RA-1-2", "RA-row-4"], got)
+st, r = admin.call("POST", "/api/admin/relational/verify")
+check("relational tables still match with the repeated ids repaired", st == 200 and r.get("ok") is True, [c for c in (r or {}).get("checks", []) if not c.get("ok")] or r)
+check("the reads still come from the relational tables", admin.call("GET", "/api/admin/relational")[1].get("reads") == "relational")
+
 # logout ends the session
 check("logout", admin.call("POST", "/api/logout")[0] == 200 and admin.call("GET", "/api/state")[0] == 401)
 print("\n%d failed" % len(fails) if fails else "\nall passed")

@@ -32,7 +32,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.47.1"
+VERSION = "4.47.2"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -185,6 +185,10 @@ def rebuild_relational(why="start-up"):
     lets the reads use them (v4.43); a failure is logged, the reads stay on the old storage, the portal carries on."""
     try:
         with conn_ctx() as c, c.cursor() as cur:
+            fixed = relational.repair_ids(cur)          # v4.47.2: repeated risk-acceptance ids
+            for coll, ch in fixed.items():
+                print(f"[relational] {coll}: {len(ch)} repeated id(s) given their own: " + ", ".join(f"{o or '(none)'} -> {n}" for o, n in ch), flush=True)
+                audit(cur, "server", "repair", f"{coll}: " + ", ".join(f"{o or '(none)'} -> {n}" for o, n in ch))
             meta = relational.rebuild(cur)
             res = relational.verify(cur)
         relational.READY = bool(res["ok"])
@@ -1356,6 +1360,8 @@ def put_collection(name: str, request: Request, body: dict = Body(...)):
         raise HTTPException(400, "Tasks and comments are saved one at a time (api/tasks, api/notes)")
     data = body.get("data")
     base = body.get("baseRevision")  # None = overwrite whatever is there
+    if isinstance(data, list) and name in relational.UNIQUE_ID_COLLECTIONS:
+        relational.unique_ids(data)                 # v4.47.2: a repeated id is given its own (the same way every time)
     if isinstance(data, list):
         kind, docs = "array", [json.dumps(x, separators=(",", ":")) for x in data]
     elif isinstance(data, dict):
@@ -2008,6 +2014,8 @@ def restore(request: Request, body: dict = Body(...)):
             data = body.get(field)
             if data is None:
                 continue
+            if isinstance(data, list) and name in relational.UNIQUE_ID_COLLECTIONS:
+                relational.unique_ids(data)             # v4.47.2: a backup taken with a repeated id
             kind, docs = ("array", [json.dumps(x, separators=(",", ":")) for x in data]) if isinstance(data, list) else ("object", [json.dumps(data, separators=(",", ":"))])
             for i in range(0, len(docs), 500):
                 cur.executemany("INSERT INTO records (collection, seq, doc) VALUES (%s,%s,%s)", [(name, i + j, d) for j, d in enumerate(docs[i:i + 500])])

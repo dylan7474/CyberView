@@ -355,6 +355,54 @@ def _source(cur, coll):
 
 
 # ---------------------------------------------------------------- rebuild (start-up, restore, on request) and verify
+# v4.47.2: risk-acceptance ids are made in the browser ('RA-' + the time + a random 0-999), so a bulk acceptance could give
+# two the same id (seen on a live server: 25 acceptances, 24 ids, so the check failed and the new site lost the server's
+# answers). The table needs one row per id, so a repeated (or missing) id gets a fixed suffix in the old storage too:
+# the second "RA-1" becomes "RA-1-2" (a missing one "RA-row-<n>"), the same way every time, never an id already in use.
+UNIQUE_ID_COLLECTIONS = ("gov_risk_acceptances",)
+
+
+def unique_ids(docs):
+    """Give every dict in `docs` its own id (changed in place). Returns [(old id, new id)] for the ones changed."""
+    taken = {str(d.get("id")) for d in docs if isinstance(d, dict) and d.get("id") not in (None, "")}
+    seen, changed = set(), []
+    for n, d in enumerate(docs, 1):
+        if not isinstance(d, dict):
+            continue
+        old = "" if d.get("id") in (None, "") else str(d.get("id"))
+        if old and old not in seen:
+            seen.add(old)
+            continue
+        base, k = (old, 2) if old else (f"RA-row-{n}", 1)
+        new = base if k == 1 and base not in taken else f"{base}-{k}"
+        while new in taken:
+            k += 1
+            new = f"{base}-{k}"
+        taken.add(new); seen.add(new)
+        d["id"] = new
+        changed.append((old, new))
+    return changed
+
+
+def repair_ids(cur):
+    """Apply unique_ids to the stored collections (start-up, before a rebuild). A changed collection's revision goes up,
+    so a page still holding the old copy reloads on its next save instead of writing the repeat back. Returns {coll: [(old, new)]}."""
+    out = {}
+    for coll in UNIQUE_ID_COLLECTIONS:
+        cur.execute("SELECT seq, doc FROM records WHERE collection=%s ORDER BY seq", (coll,))
+        rows = [(seq, json.loads(raw)) for seq, raw in cur.fetchall()]
+        before = [d.get("id") if isinstance(d, dict) else None for _, d in rows]
+        changed = unique_ids([d for _, d in rows])
+        if not changed:
+            continue
+        for (seq, d), was in zip(rows, before):
+            if isinstance(d, dict) and d.get("id") != was:
+                cur.execute("UPDATE records SET doc=%s WHERE collection=%s AND seq=%s", (json.dumps(d, separators=(",", ":")), coll, seq))
+        cur.execute("UPDATE collections SET revision=revision+1, updated_at=NOW(3), updated_by='server' WHERE name=%s", (coll,))
+        out[coll] = changed
+    return out
+
+
 def rebuild(cur):
     """Empty the new tables and fill them from the old storage, inside the caller's transaction (no DDL here)."""
     global GEN_FINDINGS, GEN_LIGHT

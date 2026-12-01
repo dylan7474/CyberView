@@ -1,7 +1,7 @@
         // CyberView engine and classic pages (v4.39.0): moved out of index.html unchanged so the new-look site (new/index.html)
         // can use the very same data, rules and editing code. index.html loads this file, then starts the classic app.
         // The release, shown by both sites (classic sidebar, new-look header). Bump it with server/app.py VERSION and the ?v= on both pages.
-        const APP_VERSION = '4.47.1', APP_VERSION_DATE = '1 Dec 2026';
+        const APP_VERSION = '4.47.2', APP_VERSION_DATE = '1 Dec 2026';
         // ==========================================
         // SINGLE INSTANCE CLASSES
         // ==========================================
@@ -1441,7 +1441,7 @@
             }
 
             // Replace the detections of every asset in `assets` (or everything when clearAll), upsert the QID catalogue.
-            static rev = 0;        // v4.47.1: goes up on every write, so a page holding the QID catalogue knows to fetch it again
+            static rev = 0;        // v4.47.2: goes up on every write, so a page holding the QID catalogue knows to fetch it again
             static async merge({ detections, qids, assets, clearAll }, progress = () => {}) {
                 this.rev++;
                 if (this.remote()) {
@@ -10181,7 +10181,9 @@ Finish with a "Verify" section saying how to confirm in Qualys (agent check-in o
                     }
 
                     // Append to Risk Acceptance Ledger
-                    const id = 'RA-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+                    // v4.47.2: a bulk acceptance made every id in the same millisecond, only a random 0-999 apart (two machines
+                    // once got the same id); now a longer random part, and never an id already in the list
+                    let id; do { id = 'RA-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10); } while (acceptances.some(x => x.id === id));
                     const record = {
                         id,
                         asset: assetName,

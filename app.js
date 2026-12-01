@@ -1,7 +1,7 @@
         // CyberView engine and classic pages (v4.39.0): moved out of index.html unchanged so the new-look site (new/index.html)
         // can use the very same data, rules and editing code. index.html loads this file, then starts the classic app.
         // The release, shown by both sites (classic sidebar, new-look header). Bump it with server/app.py VERSION and the ?v= on both pages.
-        const APP_VERSION = '4.47.0', APP_VERSION_DATE = '30 Nov 2026';
+        const APP_VERSION = '4.47.1', APP_VERSION_DATE = '1 Dec 2026';
         // ==========================================
         // SINGLE INSTANCE CLASSES
         // ==========================================
@@ -1441,7 +1441,9 @@
             }
 
             // Replace the detections of every asset in `assets` (or everything when clearAll), upsert the QID catalogue.
+            static rev = 0;        // v4.47.1: goes up on every write, so a page holding the QID catalogue knows to fetch it again
             static async merge({ detections, qids, assets, clearAll }, progress = () => {}) {
+                this.rev++;
                 if (this.remote()) {
                     // Sent in batches so a big import is not one huge request. The first call carries the delete.
                     const B = 4000;
@@ -1473,6 +1475,7 @@
             }
 
             static async clear() {
+                this.rev++;
                 if (this.remote()) {
                     const r = await fetch('api/vuln', { method: 'DELETE' });
                     if (!r.ok) throw new Error('The server answered ' + r.status);

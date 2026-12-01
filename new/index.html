@@ -347,7 +347,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.47.0"></script>
+<script src="app.js?v=4.47.1"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -590,8 +590,14 @@ const UI = {
         // what is on screen; the browser holds no findings at all. forceFull = the v4.45 way (the golden tests compare both).
         if (StorageService.mode === 'server' && !this.forceFull && this.q.state !== 'off') {
             const w = await this.qWork({ team, shown: 0 });
-            if (w) return { team, lean: true, source: 'server', regMap: new Map(StorageService.peek(StorageService.KEYS.ASSET_REGISTER).map(x => [x.normalizedName, x])),
-                vd: { qmap: await this.qidMap() }, plan: w.automox || null, at: Date.now() };
+            if (w) {
+                // v4.47.1: Home and the Work list draw from the server's answers alone; the QID catalogue arrives in the
+                // background, and the pages that read it (Data, How to fix) wait for vd.ready
+                const vd = { qmap: this.q.qmap || new Map() };
+                vd.ready = this.qidMap().then(m => (vd.qmap = m), e => { console.warn('[new] QID catalogue', e); return vd.qmap; });
+                return { team, lean: true, source: 'server', regMap: new Map(StorageService.peek(StorageService.KEYS.ASSET_REGISTER).map(x => [x.normalizedName, x])),
+                    vd, plan: w.automox || null, at: Date.now() };
+            }
         }
         // v4.45 (database stage 4): on the server, only this team's findings, with the server's priorities and due dates
         const srv = await this.serverFindings({ team });
@@ -623,13 +629,21 @@ const UI = {
             return { dets, regMap, qmap: await this.qidMap(), total: j.count };
         } catch (e) { console.warn('[new] server answers', e); this.q.state = 'unavailable'; return null; }
     },
-    // the QID catalogue (titles, CVEs, threat intel): small, fetched once per data change, with the EPSS / KEV marks
+    // the QID catalogue (titles, CVEs, threat intel): ~9 MB (~1.2 MB on the wire). v4.47.1: one download shared by every
+    // caller, kept until this page writes vulnerability data (VulnStore.rev) or it is 10 minutes old; each data change
+    // (new EPSS / KEV marks, an edit) only attaches the marks again instead of downloading it again
     async qidMap() {
         if (this.q.qmap && this.q.qmapRev === this.qGen) return this.q.qmap;
-        const l = await VulnStore.all('qids');
+        if (!this.q.qlistP || this.q.qlistRev !== VulnStore.rev || Date.now() - this.q.qlistAt > 600000) {
+            const p = this.q.qlistP = VulnStore.all('qids');
+            this.q.qlistRev = VulnStore.rev; this.q.qlistAt = Date.now();
+            p.catch(() => { if (this.q.qlistP === p) this.q.qlistP = null; });      // a failed download is tried again next time
+        }
+        const gen = this.qGen, l = await this.q.qlistP;
+        if (this.q.qmap && this.q.qmapRev === gen) return this.q.qmap;            // another caller built it meanwhile
         const m = new Map(l.map(x => [String(x.qid), x]));
         Epss.attach(m);
-        this.q.qmap = m; this.q.qmapRev = this.qGen;
+        this.q.qmap = m; this.q.qmapRev = gen;
         return m;
     },
     qGen: 0,
@@ -775,6 +789,7 @@ const UI = {
     // ---------- Step 1: data sources
     async vData() {
         const rows = await app.healthRows(), D = await this.load();
+        if (D.vd && D.vd.ready) await D.vd.ready;
         const SRC = [[/qualys/i, 'd-target', 'q'], [/automox/i, 'd-cpu', 'a'], [/end-of-life/i, 'd-calendar-x', 'e'], [/epss/i, 'd-chart-line-up', 'p'], [/red hat/i, 'd-linux-logo', 'r'], [/register/i, 'd-database', 'd']];
         const card = (r) => {
             const st = r.run ? '<span class="st info">⟳ Running</span>' : r.warn ? '<span class="st warn">⚠ Check</span>' : r.last ? '<span class="st ok">✓ OK</span>' : '<span class="st info">– Not set up</span>';
@@ -1164,6 +1179,7 @@ const UI = {
     },
     async fixHTML(key) {
         const { g, D } = await this.fixGroup(key);
+        if (D && D.vd && D.vd.ready) await D.vd.ready;
         if (!g) return this.dHead('d-wrench', 4, 'Fix', 'Not open any more') + '<div class="dbody"><p class="empty">This fix has no open findings now (fixed, or risk accepted).</p></div>';
         const rep = g.family ? g.newest : g, q = D.vd.qmap.get(rep.qid) || {}, can = this.canEdit;
         const list = g.items.map(x => x.d);
@@ -1239,6 +1255,7 @@ const UI = {
         btn.disabled = true; box.innerHTML = '<span class="muted">Looking up NVD, CISA KEV, EPSS, Red Hat and OSV…</span>';
         let html;
         try {
+            if (this.data.vd.ready) await this.data.vd.ready;
             const qs = c.g.family ? [c.g.newest, ...c.g.members.filter(m => m !== c.g.newest)].map(m => (this.data.vd.qmap.get(m.qid) || {})) : [c.q];     // a family: the newest update's CVEs first
             const ids = [...new Set(qs.flatMap(qq => (qq.cves || []).map(x => x.id || x)))].slice(0, 8);
             if (!ids.length) html = '<span class="muted">No CVEs on record to look up.</span>';
@@ -1498,7 +1515,7 @@ window.onload = async () => {
     window.app = new NewApp(); app.currentView = 'new';
     app.fillTeamSelects();
     if (Demo.ON && StorageService.mode !== 'server') { try { await Demo.firstLoad(app); } catch (e) { console.error('[Demo]', e); } }
-    else if (StorageService.mode === 'server' && UI.canEdit) app.qxApply(true).then(() => UI.refresh()).catch(() => { });     // a finished Qualys sync is applied, as the classic site does
+    else if (StorageService.mode === 'server' && UI.canEdit) { const A0 = app._qxA; app.qxApply(true).then(() => { if (app._qxA !== A0) UI.refresh(); }).catch(() => { }); }     // a finished Qualys sync is applied, as the classic site does (v4.47.1: redraw only if one was)
     if (StorageService.mode !== 'server' && !Demo.ON && !StorageService.live().length) {
         document.getElementById('page').innerHTML = `<div class="card pad"><h2>No data in this browser</h2><p class="t2">This copy has no server and no data yet.</p><p><a class="btn primary" href="new/?demo">Load the ${esc(Demo.ORG)} demo</a> <a class="btn" href="${CLASSIC}">Classic site</a></p></div>`;
         return;

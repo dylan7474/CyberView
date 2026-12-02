@@ -347,7 +347,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.47.2"></script>
+<script src="app.js?v=4.47.3"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -591,7 +591,7 @@ const UI = {
         if (StorageService.mode === 'server' && !this.forceFull && this.q.state !== 'off') {
             const w = await this.qWork({ team, shown: 0 });
             if (w) {
-                // v4.47.2: Home and the Work list draw from the server's answers alone; the QID catalogue arrives in the
+                // v4.47.1: Home and the Work list draw from the server's answers alone; the QID catalogue arrives in the
                 // background, and the pages that read it (Data, How to fix) wait for vd.ready
                 const vd = { qmap: this.q.qmap || new Map() };
                 vd.ready = this.qidMap().then(m => (vd.qmap = m), e => { console.warn('[new] QID catalogue', e); return vd.qmap; });
@@ -629,7 +629,7 @@ const UI = {
             return { dets, regMap, qmap: await this.qidMap(), total: j.count };
         } catch (e) { console.warn('[new] server answers', e); this.q.state = 'unavailable'; return null; }
     },
-    // the QID catalogue (titles, CVEs, threat intel): ~9 MB (~1.2 MB on the wire). v4.47.2: one download shared by every
+    // the QID catalogue (titles, CVEs, threat intel): ~9 MB (~1.2 MB on the wire). v4.47.1: one download shared by every
     // caller, kept until this page writes vulnerability data (VulnStore.rev) or it is 10 minutes old; each data change
     // (new EPSS / KEV marks, an edit) only attaches the marks again instead of downloading it again
     async qidMap() {
@@ -1515,7 +1515,7 @@ window.onload = async () => {
     window.app = new NewApp(); app.currentView = 'new';
     app.fillTeamSelects();
     if (Demo.ON && StorageService.mode !== 'server') { try { await Demo.firstLoad(app); } catch (e) { console.error('[Demo]', e); } }
-    else if (StorageService.mode === 'server' && UI.canEdit) { const A0 = app._qxA; app.qxApply(true).then(() => { if (app._qxA !== A0) UI.refresh(); }).catch(() => { }); }     // a finished Qualys sync is applied, as the classic site does (v4.47.2: redraw only if one was)
+    else if (StorageService.mode === 'server' && UI.canEdit) { const A0 = app._qxA; app.qxApply(true).then(() => { if (app._qxA !== A0) UI.refresh(); }).catch(() => { }); }     // a finished Qualys sync is applied, as the classic site does (v4.47.1: redraw only if one was)
     if (StorageService.mode !== 'server' && !Demo.ON && !StorageService.live().length) {
         document.getElementById('page').innerHTML = `<div class="card pad"><h2>No data in this browser</h2><p class="t2">This copy has no server and no data yet.</p><p><a class="btn primary" href="new/?demo">Load the ${esc(Demo.ORG)} demo</a> <a class="btn" href="${CLASSIC}">Classic site</a></p></div>`;
         return;

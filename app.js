@@ -1,7 +1,7 @@
         // CyberView engine and classic pages (v4.39.0): moved out of index.html unchanged so the new-look site (new/index.html)
         // can use the very same data, rules and editing code. index.html loads this file, then starts the classic app.
         // The release, shown by both sites (classic sidebar, new-look header). Bump it with server/app.py VERSION and the ?v= on both pages.
-        const APP_VERSION = '4.47.2', APP_VERSION_DATE = '1 Dec 2026';
+        const APP_VERSION = '4.47.3', APP_VERSION_DATE = '2 Dec 2026';
         // ==========================================
         // SINGLE INSTANCE CLASSES
         // ==========================================
@@ -1441,7 +1441,7 @@
             }
 
             // Replace the detections of every asset in `assets` (or everything when clearAll), upsert the QID catalogue.
-            static rev = 0;        // v4.47.2: goes up on every write, so a page holding the QID catalogue knows to fetch it again
+            static rev = 0;        // v4.47.1: goes up on every write, so a page holding the QID catalogue knows to fetch it again
             static async merge({ detections, qids, assets, clearAll }, progress = () => {}) {
                 this.rev++;
                 if (this.remote()) {
@@ -5637,7 +5637,7 @@
                     });
                 }
                 RiskModel.saveSettings(S);
-                this._vd = null; this.vulnData = null; this._status = null;
+                this.invalidateVulnData(); this.vulnData = null; this._status = null;
                 StorageService.toast(reset ? 'Risk model back to the defaults' : 'Risk model saved');
                 this.renderRiskModel();
             }
@@ -6416,7 +6416,7 @@
                 PerfLog.begin('action: risk-accepted ' + (v ? 'shown' : 'hidden'));
                 Prefs.set('showAccepted', !!v);
                 this.applyAccepted();
-                this._vd = null; this.vulnData = null;
+                this.invalidateVulnData(); this.vulnData = null;
                 this.switchView(this.currentView || 'dashboard');
             }
             // ⚑ Known exploited switch (v4.37): a global lens, like the risk-accepted switch — every report and list
@@ -7482,7 +7482,7 @@
                 r.status = val;
                 return true;
             }
-            invalidateVulnData() { this._vd = null; }
+            invalidateVulnData() { this._vd = null; this._vdP = null; this._vdGen = (this._vdGen || 0) + 1; }
 
             // Before 3.12.1 the stored per-asset summaries counted Qualys "Fixed" rows as open findings. Recount them once
             // from the stored detections, keeping each asset's TruRisk / criticality (those came from the export).
@@ -7530,13 +7530,36 @@
                 this._vdL = { ...W, byAsset: narrow(W.byAsset), byQid: narrow(W.byQid), exBy: narrow(W.exBy), lens: true, _base: W };
                 return this._vdL;
             }
+            // v4.47.3: pages redrawn together (a risk acceptance redraws four) share one build instead of each starting its own
+            // download of every finding (~30 s on ~110,000 findings, so the page looked as if the acceptance had done nothing)
             async getVulnWhole() {
                 const retKey = StorageService.retiredKey();
                 if (this._vd && this._vdRet === retKey) return this._vd;
-                this._vdRet = retKey;
+                if (this._vdP && this._vdPRet === retKey) return this._vdP;
+                const p = this._vdP = this._buildVulnWhole(retKey); this._vdPRet = retKey;
+                try { return await p; } finally { if (this._vdP === p) this._vdP = null; }
+            }
+            // v4.47.3: the findings as downloaded, kept for a rebuild that changes no finding (a risk acceptance, a machine edit):
+            // downloaded again only after this page writes vulnerability data (VulnStore.rev) or when 10 minutes old. Each
+            // rebuild first removes the fields the last one added (accF, tier, p, due, ...), so nothing stale is left behind.
+            async vulnRaw() {
+                const R = this._vraw;
+                if (R && R.rev === VulnStore.rev && Date.now() - R.at < 600000) {
+                    for (const d of R.dets) for (const k in d) if (!R.keys.has(k)) delete d[k];
+                    return R;
+                }
+                const rev = VulnStore.rev;
                 let dets = [], qs = [];
                 try { [dets, qs] = await Promise.all([VulnStore.all('detections'), VulnStore.all('qids')]); }
-                catch (e) { console.error('[Vuln Store]', e); }
+                catch (e) { console.error('[Vuln Store]', e); this._vraw = null; return { dets, qs }; }
+                const keys = new Set(); for (const d of dets) for (const k in d) keys.add(k);
+                this._vraw = { rev, at: Date.now(), dets, qs, keys };
+                return this._vraw;
+            }
+            async _buildVulnWhole(retKey) {
+                const gen = this._vdGen = (this._vdGen || 0) + 1;
+                const raw = await this.vulnRaw();
+                let dets = raw.dets.slice(), qs = raw.qs;
                 const qmap = new Map(qs.map(q => [q.qid, q]));
                 // v4.35: the EPSS threshold from Status rules, cached once (not per detection), and the exploitation
                 // signals (EPSS score + CISA KEV flag) attached to every QID.
@@ -7564,8 +7587,9 @@
                     if (!byQid.has(d.qid)) byQid.set(d.qid, []);
                     byQid.get(d.qid).push(d);
                 });
-                this._vd = StatusEngine.annotate({ dets, all, excepted, exBy, ex, qmap, byAsset, byQid, retiredBy });
-                return this._vd;
+                const vd = StatusEngine.annotate({ dets, all, excepted, exBy, ex, qmap, byAsset, byQid, retiredBy });
+                if (gen === this._vdGen) { this._vd = vd; this._vdRet = retKey; }       // not one overtaken by a newer build
+                return vd;
             }
 
             loadVulnMeta() {

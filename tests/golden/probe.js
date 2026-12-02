@@ -190,6 +190,24 @@
             UI.mach.tab = 'queue'; await UI.render();
             const Q = UI._qList; got.length = 0; UI.queueExport();
             if (Q && Q.list.length && (got.length !== 1 || lines(got[0].text) - 1 !== Q.list.length)) bad.push(`queue CSV ${got[0] && lines(got[0].text) - 1} of ${Q.list.length}`);
+            // v4.51 bulk edit: tick all in Tier not set (the whole tab, not only the 150 shown), set tier and exposure; exactly
+            // those machines change, nothing else does (the save is caught here, so the test data stays as it was)
+            if (UI.canEdit) {
+                const sv = StorageService.save, cf = window.confirm; let saved = null;
+                StorageService.save = (k, d) => { saved = [k, d]; }; window.confirm = () => true;
+                try {
+                    UI.view = 'machines'; UI.mach.tab = 'notier'; UI.mach.q = ''; UI.mach.sel.clear(); await UI.render();
+                    const L = UI._machList.list.map(r => r.normalizedName), before = JSON.stringify(StorageService.load(StorageService.KEYS.ASSET_REGISTER));
+                    const all = document.querySelector('#page thead input[type=checkbox]');
+                    all.checked = true; all.dispatchEvent(new Event('change')); await new Promise(r => setTimeout(r, 300));
+                    const ticked = UI.mach.sel.size, bar = !!document.getElementById('nb-tier');
+                    document.getElementById('nb-tier').value = '1A'; document.getElementById('nb-exposure').value = 'Internal';
+                    UI.bulkApply(); await new Promise(r => setTimeout(r, 300));
+                    const B = new Map(JSON.parse(before).map(r => [r.normalizedName, r])), S = new Set(L);
+                    const wrong = saved ? saved[1].filter(r => S.has(r.normalizedName) ? !(StatusEngine.tierCode(r) === '1A' && r.exposure === 'Internal') : JSON.stringify(r) !== JSON.stringify(B.get(r.normalizedName))).length : -1;
+                    if (!L.length || !bar || ticked !== L.length || !saved || saved[0] !== StorageService.KEYS.ASSET_REGISTER || wrong || UI.mach.sel.size) bad.push(`bulk: ${L.length} in tab, bar ${bar}, ticked ${ticked}, saved ${!!saved}, wrong ${wrong}, left ticked ${UI.mach.sel.size}`);
+                } finally { StorageService.save = sv; window.confirm = cf; }
+            }
             out.machExports = bad.length ? bad.join('; ') : 'ok';
             UI.mach.tab = 'queue'; UI.view = 'work';
         } catch (e) { out.cvePage = 'error: ' + e.message; } finally { UI.download = dl; }

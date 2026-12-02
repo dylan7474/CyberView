@@ -347,7 +347,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.50.0"></script>
+<script src="app.js?v=4.51.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -537,7 +537,7 @@ class PriorityModel {
 const UI = {
     view: 'work', team: 'ALL', M: null, saved: null, data: null, stale: false, seq: 0,
     work: { p: 'ALL', kev: false, overdue: false, q: '', shown: 40, open: new Set(), fam: true },
-    mach: { tab: 'queue', q: '', seen: 'ALL' },
+    mach: { tab: 'queue', q: '', seen: 'ALL', sel: new Set() },
     get canEdit() { const me = StorageService.me; return !(me && me.role === 'viewer'); },
 
     // ---------- start
@@ -849,17 +849,19 @@ const UI = {
         const shown = list.slice(0, 150);
         const why = (r) => { const x = G.st.list.get(r.normalizedName); return x ? x.miss.map(id => (G.st.srcs.find(s => s.id === id) || {}).label || id).join(', ') : ''; };
         this._machList = { list, tab, why, label: cur[1] };
+        const sel = this.mach.sel || (this.mach.sel = new Set());
         return this.head(2, 'Machines', 'Are the machines right?', `The work list is only as good as the register: each machine needs a team, a tier and an exposure. Put them right here with ✎ (the same edit as the classic site). ${T === 'ALL' ? '' : 'Showing ' + esc(T) + '\'s machines (and every machine without a team).'}`)
             + tabsHTML + `
             <div class="card"><div class="pad row between"><span class="t2 small">${esc(cur[3])}</span>
                 <span class="row"><button class="btn sm" onclick="UI.machExport('list')" ${list.length ? '' : 'disabled'} title="All ${fmtNum(list.length)} machines in this tab${q ? ' that match the search' : ''}, one name per line (not only the ${fmtNum(Math.min(list.length, 150))} shown)">${ic('b-download-simple')} Machine list</button><button class="btn sm" onclick="UI.machExport('csv')" ${list.length ? '' : 'disabled'} title="All ${fmtNum(list.length)}, with team, service, tier, exposure, OS and last seen">${ic('b-download-simple')} CSV</button>
                 <input class="in" type="search" placeholder="Search name, service, OS…" value="${esc(this.mach.q)}" oninput="UI.mach.q=this.value; clearTimeout(UI._mt); UI._mt=setTimeout(()=>UI.render(), 250)" aria-label="Search machines"></span></div>
-            <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Team</th><th>Service</th><th>Tier</th><th>Exposure</th><th class="hide-sm">OS</th><th>Last seen</th></tr></thead><tbody>
-            ${shown.map(r => `<tr><td><span class="machine">${esc(r.originalName || r.normalizedName)}</span>${this.pen(r.normalizedName)}${tab === 'unseen' ? `<div class="tiny muted">missing from: ${esc(why(r))}</div>` : ''}</td>
+            ${this.canEdit ? this.bulkBar(list) : ''}
+            <div class="scroll"><table class="tbl"><thead><tr>${this.canEdit ? `<th style="width:1%"><input type="checkbox" ${list.length && list.every(r => sel.has(r.normalizedName)) ? 'checked' : ''} ${list.length ? '' : 'disabled'} onchange="UI.bulkAll(this.checked)" title="Tick all ${fmtNum(list.length)} machines in this tab${q ? ' that match the search' : ''}, not only the ones shown" aria-label="Tick all ${fmtNum(list.length)} machines"></th>` : ''}<th>Machine</th><th>Team</th><th>Service</th><th>Tier</th><th>Exposure</th><th class="hide-sm">OS</th><th>Last seen</th></tr></thead><tbody>
+            ${shown.map(r => `<tr>${this.canEdit ? `<td><input type="checkbox" data-n="${esc(r.normalizedName)}" ${sel.has(r.normalizedName) ? 'checked' : ''} onchange="UI.bulkPick(this.dataset.n, this.checked)" aria-label="Tick ${esc(r.originalName || r.normalizedName)}"></td>` : ''}<td><span class="machine">${esc(r.originalName || r.normalizedName)}</span>${this.pen(r.normalizedName)}${tab === 'unseen' ? `<div class="tiny muted">missing from: ${esc(why(r))}</div>` : ''}</td>
                 <td>${!r.owner || r.owner === 'Unknown' || r.owner === 'Unrecognised' ? '<span class="st warn">? none</span>' : esc(r.owner)}</td><td>${esc(r.service || 'Unclassified')}</td>
                 <td>${StatusEngine.tierOf(r) ? 'Tier ' + StatusEngine.tierCode(r) : '<span class="st warn">? not set</span>'}</td>
                 <td>${!r.exposure || r.exposure === 'Unknown' ? '<span class="st warn">? unknown</span>' : esc(r.exposure)}</td>
-                <td class="hide-sm small t2">${esc(r.os || '')}</td><td class="small nowrap">${esc(this.ago(StatusEngine.time(r.lastSeen)))}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">${tab === 'all' ? 'No machine matches.' : '✓ None: nothing to put right here.'}</td></tr>`}
+                <td class="hide-sm small t2">${esc(r.os || '')}</td><td class="small nowrap">${esc(this.ago(StatusEngine.time(r.lastSeen)))}</td></tr>`).join('') || `<tr><td colspan="${this.canEdit ? 8 : 7}" class="empty">${tab === 'all' ? 'No machine matches.' : '✓ None: nothing to put right here.'}</td></tr>`}
             </tbody></table></div>${list.length > shown.length ? `<p class="pad small muted">Showing the first ${shown.length} of ${fmtNum(list.length)}: search to narrow it.</p>` : ''}</div>`;
     },
 
@@ -1205,6 +1207,65 @@ const UI = {
             <p class="pad tiny muted" style="margin:0">Approve adds the machine to the register with the team chosen; then set its tier and exposure in the other tabs. Reject drops it with its findings, and later Qualys syncs do not add it again. The same Review Queue as the classic site.</p></div>`;
     },
     // v4.48: every list of machines can be exported whole (Machines tabs, Waiting for review, a fix, a CVE)
+    // v4.51: bulk edit, as the classic Asset Register's bulk bar: tick machines (or all in the tab, not only those shown),
+    // choose only the fields to change ("no change" leaves a field alone), confirm. The same rules as the classic site.
+    BULK: [['owner', 'Team'], ['status', 'Status'], ['environment', 'Environment'], ['service', 'Service'], ['exposure', 'Exposure'], ['tier', 'Tier'], ['patchNA', 'Automox'], ['os', 'Operating system']],
+    bulkBar(list) {
+        const sel = this.mach.sel; if (!sel.size) return '';
+        const inTab = new Set(list.map(r => r.normalizedName)), out = [...sel].filter(n => !inTab.has(n)).length;
+        const o = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`, nc = o('', 'no change');
+        const TL = OrgSettings.tiers(), tiers = TL.map((t, i) => ['A', 'B'].map(h => o(`${i + 1}${h}`, `Tier ${i + 1}${h} · ${t.name}`)).join('')).join('');
+        const f = {
+            owner: nc + OrgSettings.teams().map(t => o(t, t)).join('') + o('Unknown', 'Unknown'),
+            status: nc + o('Approved', 'Approved') + o('Retired', 'Retired') + o('Pending', 'Pending Review'),
+            environment: nc + o('Production', 'Production') + o('Non-Prod', 'Non-Prod / Dev') + o('DR', 'Disaster Recovery'),
+            service: OrgSettings.serviceOptions('', { blank: 'no change' }),
+            exposure: nc + ['Internal', 'DMZ', 'Internet Facing', 'Unknown'].map(x => o(x, x)).join(''),
+            tier: nc + tiers + o('clear', 'Not set'),
+            patchNA: nc + o('na', 'Cannot take an agent') + o('applies', 'Should have an agent'),
+        };
+        return `<div class="pad note" style="margin:0 16px 12px" role="region" aria-label="Change the ticked machines">
+            <div class="row between mb"><strong>${fmtNum(sel.size)} machine${sel.size === 1 ? '' : 's'} ticked${out ? ` <span class="t2 small">(${fmtNum(out)} not in this tab or search)</span>` : ''}</strong>
+                <span class="row"><span class="tiny t2">Choose only the fields to change; “no change” leaves a field alone.</span><button class="btn sm" onclick="UI.mach.sel.clear(); UI.render()">Untick all</button></span></div>
+            <div class="row" style="flex-wrap:wrap;align-items:flex-end;gap:10px">${this.BULK.map(([k, l]) => `<label class="small" style="display:grid;gap:3px"><span class="tiny t2" style="text-transform:uppercase;font-weight:700">${l}</span>${k === 'os'
+                ? `<input id="nb-os" class="in" maxlength="200" placeholder="no change" title="Sets the OS on the ticked machines; imports keep it. Type - to go back to what Qualys reports.">`
+                : `<select id="nb-${k}" class="in">${f[k]}</select>`}</label>`).join('')}
+                <button class="btn primary" onclick="UI.bulkApply()">${ic('b-check-circle')} Apply to ${fmtNum(sel.size)} ticked</button></div></div>`;
+    },
+    bulkPick(name, on) { const s = this.mach.sel; if (on) s.add(name); else s.delete(name); this.render(); },
+    bulkAll(on) { const L = (this._machList || {}).list || [], s = this.mach.sel; L.forEach(r => on ? s.add(r.normalizedName) : s.delete(r.normalizedName)); this.render(); },
+    bulkChanges() {
+        return this.BULK.map(([k, l]) => {
+            const el = document.getElementById('nb-' + k); if (!el) return null;
+            const v = el.value.trim(); if (!v) return null;
+            const word = k === 'os' ? (v === '-' ? '(back to what Qualys reports)' : v) : el.selectedOptions[0].text;
+            return [k, l, v, word];
+        }).filter(Boolean);
+    },
+    bulkApply() {
+        const ch = this.bulkChanges(), sel = this.mach.sel;
+        if (!sel.size) return;
+        if (!ch.length) { StorageService.toast('Choose at least one field to change.'); return; }
+        if (!confirm(`Change ${fmtNum(sel.size)} machine${sel.size === 1 ? '' : 's'}?\n\n${ch.map(x => `• ${x[1]} → ${x[3]}`).join('\n')}`)) return;
+        const reg = StorageService.load(StorageService.KEYS.ASSET_REGISTER), me = RemediationService.me(), now = new Date().toISOString();
+        let n = 0;
+        reg.forEach(r => {
+            if (!sel.has(r.normalizedName)) return;
+            ch.forEach(([k, , v]) => {
+                if (k === 'os') Lifecycle.setOs(r, v === '-' ? '' : v);
+                else if (k === 'tier') StatusEngine.setTier(r, v === 'clear' ? 0 : v);
+                else if (k === 'patchNA') { if (v === 'na') r.patchNA = true; else delete r.patchNA; }
+                else if (k === 'status') App.setStatus(r, v);
+                else { if (k === 'owner' && r.owner !== v) { r.ownerAt = now; r.ownerBy = me; } r[k] = v; }
+            });
+            n++;
+        });
+        StorageService.save(StorageService.KEYS.ASSET_REGISTER, reg);
+        app.invalidateVulnData(); app._staleC = null;
+        sel.clear();
+        StorageService.toast(`✓ Updated ${fmtNum(n)} machine${n === 1 ? '' : 's'}: ${ch.map(x => x[1]).join(', ')}`);
+        this.refresh();
+    },
     machExport(kind) {
         const M = this._machList; if (!M || !M.list.length) return;
         const file = 'machines-' + M.label.toLowerCase().replace(/[^a-z0-9]+/g, '-') + (this.team === 'ALL' ? '' : '-' + this.team.toLowerCase().replace(/[^a-z0-9]+/g, '-'));

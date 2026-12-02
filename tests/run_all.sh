@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Every check, in order, the way each release is tested (developer machine only, NOT on the live server):
+#   0. CVE lookup unit tests (tests/test_cve.py, no server)
 #   1. golden numbers, no server (both sites in a headless browser, frozen clock, replayed network)
 #   2. a throwaway server stack (docker compose project "cvtest", ports 18943/18980 on 127.0.0.1, its own volumes)
 #   3. the API tests (tests/test_api.py) on it
@@ -15,6 +16,8 @@ if [ -f .env ]; then
   exit 2
 fi
 fail=0
+echo "CVE lookup, unit:"
+python3 tests/test_cve.py > /tmp/cv-cve-tests.txt 2>&1 && echo "  PASS $(grep -c '^PASS' /tmp/cv-cve-tests.txt) CVE lookup tests" || { grep -v '^PASS' /tmp/cv-cve-tests.txt; fail=1; }
 python3 tests/golden/golden.py check || fail=1
 [ "${1:-}" = "--no-server" ] && exit $fail
 

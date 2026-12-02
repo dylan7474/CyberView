@@ -332,13 +332,17 @@ async def server(url, update, user, password):
         print(f"  {'PASS' if panels else 'FAIL'} the How to fix and machine panels from the server (fix {L.get('fix')}, {L.get('fixAutomox')}, machine {L.get('machine')}; Machine list export {L.get('machineList')} machines)")
         csv_ok = L.get("csvLines") == L.get("findings")
         print(f"  {'PASS' if csv_ok else 'FAIL'} the CSV from the server has one line per finding ({L.get('csvLines')} of {L.get('findings')})")
-        ok &= bool(lean_ok and views_ok and same_t and panels and csv_ok)
+        cve_ok = L.get("cvePage") == "ok" and L.get("cvePens") in ("every row", "viewer") and str(L.get("cveExport")).startswith("all") and L.get("machExports") == "ok"
+        print(f"  {'PASS' if cve_ok else 'FAIL'} the CVEs page from the server ({L.get('cvePage')}; ✎ on {L.get('cvePens')}; Machine list and CSV {L.get('cveExport')}) and every Machines list exports whole with ✎ on each row ({L.get('machExports')})")
+        ok &= bool(lean_ok and views_ok and same_t and panels and csv_ok and cve_ok)
         # v4.44 stage 3: the server's rules against the browser's, finding by finding, for every team
         await b.goto(url.rstrip("/") + "/classic/", 2)
         await b.wait_for("window.app && StorageService.live().length > 0 && Epss.ready && Epss._kevDone", 180)
         await b.js(PROBE)
         teams = ["ALL"] + await b.js("OrgSettings.teams()")
         bvec = await b.js(f"goldenVectors({json.dumps(teams)})", 300)
+        lookups = cve_lookups(F, load(AUTOMOX))
+        bcve = await b.js(f"goldenCve({json.dumps(teams)}, {json.dumps(lookups)})", 600)
         bconst = await b.js("goldenConstants()")
         await b.goto(url.rstrip("/") + "/", 2)
         await b.wait_for("window.app && typeof UI !== 'undefined' && UI.saved && UI.data && Epss.ready", 180)
@@ -368,6 +372,31 @@ async def server(url, update, user, password):
         diff = [k for k in keys if st != 200 or sm.get(k) != tn.get(k)]
         print(f"  {'PASS' if not diff else 'FAIL'} server summary = the classic site's numbers for {t}{': ' + ', '.join(f'{k} {tn.get(k)} vs {sm.get(k)}' for k in diff) if diff else ''}")
         ok &= not diff
+    # v4.48: CVE Lookup on the server = the classic site's CVE page, for every team and a spread of CVEs
+    bad = []
+    for key, want in bcve.items():
+        t, ids = key.split("|", 1)
+        st, sc = api.call("GET", f"/api/q/cve?ids={urllib.request.quote(ids)}&team={urllib.request.quote(t)}&at={FROZEN_MS}")
+        got_c = cve_vec(sc) if st == 200 else {"status": st}
+        diff = [k for k in want if want[k] != got_c.get(k)]
+        if diff:
+            bad.append(key)
+            for k in diff[:3]:
+                w, g = want[k], got_c.get(k)
+                if isinstance(w, list) and isinstance(g, list):
+                    print(f"     {key} {k}: browser {len(w)}, server {len(g)}")
+                    for x, y in [(x, y) for x, y in zip(w, g) if x != y][:2] or [(w[len(g):][:1], g[len(w):][:1])]:
+                        print(f"       browser: {x}\n       server:  {y}")
+                else:
+                    print(f"     {key} {k}: browser {w} / server {g}")
+    n_rows = sum(len(v["list"]) for v in bcve.values())
+    cov = {"with Automox-only machines": sum(1 for v in bcve.values() if v["axOnly"]), "with unregistered devices": sum(1 for v in bcve.values() if v["axUnmatched"]),
+           "with hidden risk-accepted": sum(1 for v in bcve.values() if " hidden 0/0/" not in v["counts"]), "states": len({x.split("|")[1] for v in bcve.values() for x in v["list"]})}
+    thin = [k for k in ("with hidden risk-accepted", "states") if not cov[k]] + (["Automox states"] if cov["states"] < 3 else [])
+    print(f"  {'PASS' if not thin else 'FAIL'} the CVE lookups cover the cases the fixture has (Qualys-fixed, Automox-only and unregistered devices: tests/test_cve.py): {', '.join(f'{v} {k}' for k, v in cov.items())}")
+    ok &= not thin
+    print(f"  {'PASS' if not bad else 'FAIL'} CVE Lookup from the server = the classic site's: {len(bcve)} lookups ({len(lookups)} per team), {n_rows} machine rows (Automox state, when, packages, why), checks, fixed / not scanned, hidden{': ' + ', '.join(bad[:6]) if bad else ''}")
+    ok &= not bad
     st, wl = api.call("GET", f"/api/q/worklist?team=ALL&at={FROZEN_MS}")
     wl_ok = st == 200 and wl["fixes"] == got["classic"]["teams"]["ALL"]["fixes"] and sum(r["findings"] for r in wl["rows"]) == got["classic"]["teams"]["ALL"]["findings"]
     print(f"  {'PASS' if wl_ok else 'FAIL'} server work list: {wl.get('fixes') if isinstance(wl, dict) else st} fixes covering every finding")
@@ -407,6 +436,46 @@ async def server(url, update, user, password):
     if errors:
         print("  page errors:", *errors[:8], sep="\n    ")
     return ok and not errors
+
+
+def cve_lookups(F, ax):
+    """v4.48: the CVEs the golden test looks up: the most common, ones only Automox lists, a known-exploited one, two together
+    and one nobody has."""
+    by = {}
+    for d in F["detections"]:
+        if str(d.get("status") or "").lower() != "fixed":
+            for c in d.get("cves") or []:
+                c = str(c.get("id") if isinstance(c, dict) else c).upper()
+                by.setdefault(c, set()).add(d["asset"])
+    top = [c for c, _ in sorted(by.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
+    pend = sorted({str(c).upper() for p in ax.get("pending") or [] for c in p.get("cves") or []})
+    devs = {}
+    for p in ax.get("pending") or []:
+        for c in p.get("cves") or []:
+            devs.setdefault(str(c).upper(), set()).add(str(p.get("d")))
+    wide = [c for c, _ in sorted(devs.items(), key=lambda kv: (-(len(kv[1]) - len(by.get(kv[0], ()))), kv[0]))][:3]      # waiting on more devices than Qualys flags
+    only_ax = [c for c in pend if c not in by][:2]
+    both = [c for c in pend if c in by][:2]
+    out = [[c] for c in top[:4]] + [[c] for c in only_ax + both + wide] + [top[:2], ["CVE-2000-0001"]]
+    seen, res = set(), []
+    for ids in out:
+        k = " ".join(ids)
+        if ids and k not in seen:
+            seen.add(k); res.append(ids)
+    return res
+
+
+def cve_vec(C):
+    """/api/q/cve as goldenCve's lines (tests/golden/probe.js)."""
+    L = C.get("list") or []
+    return {
+        "list": [f"{x['name']}|{x['state']['b']}|{x['state'].get('when') or 0}|P{x['p']}|T{x['tier']}|{','.join(sorted(x['qids']))}|{','.join(sorted(x['cves']))}|{','.join(x['pkgs'])}|{','.join(x['inst'])}|{1 if x['axAvail'] else 0}|{x['state'].get('why') or ''}" for x in L],
+        "per": [f"{c['id']}|{','.join(sorted(c['qids']))}|{c['machines']}|{c['hid']}|" + (",".join(str(c['axA'][k]) for k in ('yes', 'approx', 'inst', 'notListed', 'noAgent', 'extra', 'unm')) + "|" + ",".join(c['axA']['pkgs']) if c.get('axA') else "none") for c in C["per"]],
+        "qinfo": sorted(f"{q['qid']}|{q['open']}|{1 if q['exploited'] else 0}|{1 if q['patchable'] else 0}|{q['title']}" for q in C["qinfo"]),
+        "axOnly": [f"{a['name']}|{','.join(a['cves'])}|{a['when'] or 0}|{a['why'] or ''}|{','.join(a['pkgs'])}" for a in C["axOnly"]],
+        "axUnmatched": [f"{a['name']}|{','.join(a['cves'])}|{','.join(a['pkgs'])}" for a in C["axUnmatched"]],
+        "counts": f"fixed {C['fixed']} stale {C['stale']} never {C['never']} hidden {C['hidden']['machines']}/{C['hidden']['findings']}/{C['hidden']['expiring']} ax {1 if C['ax'] else 0}",
+    }
 
 
 def main():

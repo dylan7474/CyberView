@@ -79,6 +79,23 @@
         }
         return out;
     };
+    // v4.48: CVE Lookup, the classic site's answer (official: risk-accepted machines and findings counted, not listed),
+    // one line per thing the server's /api/q/cve must reproduce (golden.py cveVec builds the same lines from it)
+    window.goldenCve = async function (teams, lookups) {
+        const out = {};
+        for (const t of teams) for (const ids of lookups) {
+            const C = await app.cveData(ids, t, true);
+            out[t + '|' + ids.join(' ')] = {
+                list: C.list.map(x => `${x.name}|${x.state.b}|${x.when || 0}|P${x.p}|T${x.tier}|${[...x.qids].sort().join(',')}|${[...x.cves].sort().join(',')}|${(x.pkgs || []).join(',')}|${(x.inst || []).join(',')}|${x.axAvail ? 1 : 0}|${x.state.why || ''}`),
+                per: C.per.map(c => `${c.id}|${[...c.qids].sort().join(',')}|${c.machines}|${c.hid}|${c.axA ? [c.axA.yes, c.axA.approx, c.axA.inst, c.axA.notListed, c.axA.noAgent, c.axA.extra, c.axA.unm].join(',') + '|' + c.axA.pkgs.join(',') : 'none'}`),
+                qinfo: C.qinfo.map(q => `${q.qid}|${q.open}|${q.exploited ? 1 : 0}|${q.patchable ? 1 : 0}|${q.title}`).sort(),
+                axOnly: C.axOnly.map(a => `${a.name}|${a.cves.join(',')}|${a.when || 0}|${a.why || ''}|${a.pkgs.join(',')}`),
+                axUnmatched: C.axUnmatched.map(a => `${a.name}|${a.cves.join(',')}|${a.pkgs.join(',')}`),
+                counts: `fixed ${C.fixed} stale ${C.stale} never ${C.never} hidden ${C.hidden.machines}/${C.hidden.findings}/${C.hidden.expiring} ax ${C.ax ? 1 : 0}`
+            };
+        }
+        return out;
+    };
     window.goldenConstants = function () {
         const D = StatusEngine.DEFAULTS, sla = RemediationService.SLA_DEFAULT;
         return { exploited: PriorityEngine.EXPLOITED, qvsSprint: PriorityEngine.QVS_SPRINT, qvsScheduled: PriorityEngine.QVS_SCHEDULED,
@@ -131,6 +148,39 @@
             out.machine = /Could not show/.test(mt) ? 'error: ' + mt.slice(0, 200) : /Open findings \(\d+\)/.test(mt) ? 'ok' : 'no findings';
             UI.closeDrawer();
         }
+        // v4.48: the CVEs page from the server, and the rule for every list of machines: a ✎ on each row, and exports of all of them
+        const got = []; const dl = UI.download; UI.download = (name, text) => got.push({ name, text });
+        const lines = (t) => t.replace(/^\ufeff/, '').trim().split(/\r?\n/).length;
+        try {
+            const cves = {}; (await UI.qidMap()).forEach(q => (q.cves || []).forEach(c => { const id = String(c.id || c).toUpperCase(); cves[id] = (cves[id] || 0) + 1; }));
+            const top = Object.entries(cves).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
+            UI.view = 'cve'; UI.cve.q = top; UI.cve.key = ''; await UI.render();
+            const C = UI.cve.C, t = page(), pens = document.querySelectorAll('#page tbody .pen').length;
+            const rowsShown = document.querySelectorAll('#page tbody tr[data-n]').length;
+            out.cvePage = !C ? 'no answer: ' + t.slice(0, 200) : /Could not draw/.test(t) ? 'error: ' + t.slice(0, 200) : C.list.length && /Machines \(/.test(t) ? 'ok' : 'no machines';
+            out.cvePens = UI.canEdit ? (pens === rowsShown && rowsShown ? 'every row' : `${pens} of ${rowsShown}`) : 'viewer';
+            got.length = 0; UI.cveCsv(); UI.cveList('all');
+            const want = C ? new Set([...C.list.map(x => x.name), ...C.axOnly.map(a => a.name)]).size : -1;
+            out.cveExport = got.length === 2 && lines(got[0].text) - 1 === C.list.length + C.axOnly.length && lines(got[1].text) === want ? 'all ' + want : `csv ${got[0] && lines(got[0].text) - 1}, list ${got[1] && lines(got[1].text)} of ${want}`;
+            // Machines, every tab: ✎ on each row shown; Machine list and CSV = the whole tab, not the 150 shown
+            const bad = [];
+            for (const tab of ['noteam', 'notier', 'noexp', 'unseen', 'all']) {
+                UI.view = 'machines'; UI.mach.tab = tab; UI.mach.q = ''; await UI.render();
+                const M = UI._machList, n = M ? M.list.length : 0, shownN = document.querySelectorAll('#page tbody tr').length - (n ? 0 : 1);
+                const pn = document.querySelectorAll('#page tbody .pen').length;
+                if (UI.canEdit && pn !== Math.min(n, 150)) bad.push(`${tab} ✎ ${pn} of ${shownN}`);
+                if (!n) continue;
+                got.length = 0; UI.machExport('csv'); UI.machExport('list');
+                if (lines(got[0].text) - 1 !== n) bad.push(`${tab} CSV ${lines(got[0].text) - 1} of ${n}`);
+                const names = new Set(M.list.map(r => String(r.originalName || r.normalizedName).trim())).size;
+                if (lines(got[1].text) !== names) bad.push(`${tab} list ${lines(got[1].text)} of ${names}`);
+            }
+            UI.mach.tab = 'queue'; await UI.render();
+            const Q = UI._qList; got.length = 0; UI.queueExport();
+            if (Q && Q.list.length && (got.length !== 1 || lines(got[0].text) - 1 !== Q.list.length)) bad.push(`queue CSV ${got[0] && lines(got[0].text) - 1} of ${Q.list.length}`);
+            out.machExports = bad.length ? bad.join('; ') : 'ok';
+            UI.mach.tab = 'queue'; UI.view = 'work';
+        } catch (e) { out.cvePage = 'error: ' + e.message; } finally { UI.download = dl; }
         const r = await fetch('api/q/csv?' + new URLSearchParams({ team: 'ALL', model: UI.modelQ() }));
         const csv = await r.text();
         out.csvLines = csv.trim().split(/\r?\n/).length - 1;

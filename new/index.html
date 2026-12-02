@@ -347,7 +347,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.47.3"></script>
+<script src="app.js?v=4.48.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -564,7 +564,7 @@ const UI = {
         f.textContent = `CyberView v${APP_VERSION} · ${APP_VERSION_DATE} · the classic site (top right) runs the same release · ${src}`;
     },
     fromHash() {
-        const h = (location.hash || '').replace('#', ''), v = ['home', 'data', 'machines', 'model', 'work'].includes(h) ? h : 'home';
+        const h = (location.hash || '').replace('#', ''), v = ['home', 'data', 'machines', 'model', 'work', 'cve'].includes(h) ? h : 'home';
         this.view = v; this.render();
     },
     go(v) { if (location.hash.replace('#', '') === v) this.render(); else location.hash = v; window.scrollTo(0, 0); },
@@ -704,7 +704,8 @@ const UI = {
         let gapN = 0; try { gapN = this.gaps().total; } catch (e) { }
         const badge = { machines: gapN ? [gapN, 'to put right'] : null, work: this._overdue ? [this._overdue, 'fixes overdue'] : null };
         document.getElementById('steps').innerHTML = [['home', 0, 'Home', 'All steps', 'd-squares-four']].concat(UI.STEPS).map(([v, n, l, s, icn], i) => `${i > 1 ? `<span class="arrow" aria-hidden="true">${ic('b-arrow-right')}</span>` : i ? '<span class="arrow" aria-hidden="true" style="opacity:.35">|</span>' : ''}<button class="step sc${n || 1} ${this.view === v ? 'on' : ''}" onclick="UI.go('${v}')" ${this.view === v ? 'aria-current="page"' : ''} ${n ? '' : 'style="--c:var(--text2);--cb:var(--subtle)"'}>
-            <span class="n">${ic(icn)}</span><span><span class="lab">${n ? n + '. ' : ''}${l}${badge[v] ? ` <span class="badge" title="${fmtNum(badge[v][0])} ${badge[v][1]}">${fmtNum(badge[v][0])}</span>` : ''}</span><span class="sub">${s}</span></span></button>`).join('');
+            <span class="n">${ic(icn)}</span><span><span class="lab">${n ? n + '. ' : ''}${l}${badge[v] ? ` <span class="badge" title="${fmtNum(badge[v][0])} ${badge[v][1]}">${fmtNum(badge[v][0])}</span>` : ''}</span><span class="sub">${s}</span></span></button>`).join('')
+            + `<span class="arrow" aria-hidden="true" style="opacity:.35">|</span><button class="step sc1 ${this.view === 'cve' ? 'on' : ''}" onclick="UI.go('cve')" ${this.view === 'cve' ? 'aria-current="page"' : ''} style="--c:var(--text2);--cb:var(--subtle)"><span class="n">${ic('d-target')}</span><span><span class="lab">CVEs</span><span class="sub">On our machines?</span></span></button>`;
         { const bar = document.getElementById('steps'), on = bar.querySelector('.step.on');      // on a phone, bring the current step into view
           if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = Math.max(0, on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2); }
         const T = OrgSettings.teams();
@@ -736,7 +737,7 @@ const UI = {
         if (!this.saved) return;          // not started yet (a sync finishing during the first load)
         this.paintSteps();
         const el = document.getElementById('page'), seq = ++this.seq;
-        const V = { home: this.vHome, data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork }[this.view];
+        const V = { home: this.vHome, data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork, cve: this.vCve }[this.view];
         try {
             if (!this.data || this.data.team !== this.team) el.innerHTML = '<p class="loading">Working it out…</p>';
             const html = await V.call(this);
@@ -853,10 +854,12 @@ const UI = {
         if (q) list = list.filter(r => [r.normalizedName, r.originalName, r.service, r.os, r.owner].some(v => String(v || '').toLowerCase().includes(q)));
         const shown = list.slice(0, 150);
         const why = (r) => { const x = G.st.list.get(r.normalizedName); return x ? x.miss.map(id => (G.st.srcs.find(s => s.id === id) || {}).label || id).join(', ') : ''; };
+        this._machList = { list, tab, why, label: cur[1] };
         return this.head(2, 'Machines', 'Are the machines right?', `The work list is only as good as the register: each machine needs a team, a tier and an exposure. Put them right here with ✎ (the same edit as the classic site). ${T === 'ALL' ? '' : 'Showing ' + esc(T) + '\'s machines (and every machine without a team).'}`)
             + tabsHTML + `
             <div class="card"><div class="pad row between"><span class="t2 small">${esc(cur[3])}</span>
-                <input class="in" type="search" placeholder="Search name, service, OS…" value="${esc(this.mach.q)}" oninput="UI.mach.q=this.value; clearTimeout(UI._mt); UI._mt=setTimeout(()=>UI.render(), 250)" aria-label="Search machines"></div>
+                <span class="row"><button class="btn sm" onclick="UI.machExport('list')" ${list.length ? '' : 'disabled'} title="All ${fmtNum(list.length)} machines in this tab${q ? ' that match the search' : ''}, one name per line (not only the ${fmtNum(Math.min(list.length, 150))} shown)">${ic('b-download-simple')} Machine list</button><button class="btn sm" onclick="UI.machExport('csv')" ${list.length ? '' : 'disabled'} title="All ${fmtNum(list.length)}, with team, service, tier, exposure, OS and last seen">${ic('b-download-simple')} CSV</button>
+                <input class="in" type="search" placeholder="Search name, service, OS…" value="${esc(this.mach.q)}" oninput="UI.mach.q=this.value; clearTimeout(UI._mt); UI._mt=setTimeout(()=>UI.render(), 250)" aria-label="Search machines"></span></div>
             <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Team</th><th>Service</th><th>Tier</th><th>Exposure</th><th class="hide-sm">OS</th><th>Last seen</th></tr></thead><tbody>
             ${shown.map(r => `<tr><td><span class="machine">${esc(r.originalName || r.normalizedName)}</span>${this.pen(r.normalizedName)}${tab === 'unseen' ? `<div class="tiny muted">missing from: ${esc(why(r))}</div>` : ''}</td>
                 <td>${!r.owner || r.owner === 'Unknown' || r.owner === 'Unrecognised' ? '<span class="st warn">? none</span>' : esc(r.owner)}</td><td>${esc(r.service || 'Unclassified')}</td>
@@ -864,6 +867,187 @@ const UI = {
                 <td>${!r.exposure || r.exposure === 'Unknown' ? '<span class="st warn">? unknown</span>' : esc(r.exposure)}</td>
                 <td class="hide-sm small t2">${esc(r.os || '')}</td><td class="small nowrap">${esc(this.ago(StatusEngine.time(r.lastSeen)))}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">${tab === 'all' ? 'No machine matches.' : '✓ None: nothing to put right here.'}</td></tr>`}
             </tbody></table></div>${list.length > shown.length ? `<p class="pad small muted">Showing the first ${shown.length} of ${fmtNum(list.length)}: search to narrow it.</p>` : ''}</div>`;
+    },
+
+    // ---------- v4.48 CVEs: is a CVE on our machines, and what will Automox do about it? (the classic CVE Lookup, from the
+    // server's answer /api/q/cve: the browser holds no findings). One job: look a CVE up. Watched CVEs follow in v4.49.
+    cve: { q: '', filter: 'all', C: null, key: '', open: false },
+    cveIds(text) { return App.cveIds(text); },
+    async vCve() {
+        const c = this.cve, T = this.team;
+        if (!c.q) { try { c.q = localStorage.getItem('cyberview.new.cve') || ''; } catch (e) { } }
+        const ids = this.cveIds(c.q);
+        const head = `<div class="pagehead sc1"><div class="headrow"><span class="icbox md">${ic('d-target')}</span><div><div class="eyebrow">CVE lookup</div><h1>Is it on our machines?</h1>
+            <p class="lead">Paste a CVE number, or any text with CVE numbers in it (an advisory, the cyber team's email): every machine ${T === 'ALL' ? '' : 'of ' + esc(T) + ' '}with it open, and what Automox will do about each one.</p></div></div></div>
+            <form class="card pad row" onsubmit="event.preventDefault(); UI.cveGo(document.getElementById('cve-q').value)" role="search">
+                <input id="cve-q" class="in" style="flex:1;min-width:240px" type="search" placeholder="e.g. CVE-2024-6387, or paste the advisory" value="${esc(ids.join(' ') || c.q)}" aria-label="CVE numbers">
+                <button class="btn primary" type="submit">${ic('b-magnifying-glass')} Look up</button>${ids.length ? ' <button class="btn" type="button" onclick="UI.cveGo(\'\')">Clear</button>' : ''}</form>`;
+        if (!ids.length) {
+            return head + `<div class="card pad t2 small"><p style="margin-top:0">${c.q.trim() ? '<span class="st warn">⚠ No CVE number in that text.</span> A CVE number looks like CVE-2024-6387.' : 'Up to 20 CVEs at a time.'}</p>
+                <p>For each one: every machine with it open, by team; whether <strong>⟳ Automox will patch it</strong> (and when), whether the Automox patch is <strong>⚠ blocked</strong> (reboot pending, no patch policy, agent not seen) or whether it needs <strong>${ic('b-hand')} a fix by hand</strong>. Then a machine list, a CSV, a task, or a summary to send back to the cyber team.</p></div>`;
+        }
+        if (StorageService.mode !== 'server') return head + `<div class="card pad"><span class="st warn">⚠ CVE lookup here needs the CyberView server.</span> Use the classic site's CVE Lookup page.</div>`;
+        const key = ids.join(' ') + '|' + T + '|' + this.modelQ() + '|' + this.qGen;
+        if (c.key !== key || !c.C) {
+            const j = await this.qGet('api/q/cve?' + new URLSearchParams({ ids: ids.join(' '), team: T, model: this.modelQ() }));
+            if (!j) return head + `<div class="card pad"><span class="st warn">⚠ The server cannot answer right now${this.q.reason ? ': ' + esc(this.q.reason) : ''}.</span> Use the classic site's CVE Lookup page meanwhile.</div>`;
+            c.C = j; c.key = j.updating ? '' : key; c.filter = 'all';
+            if (j.updating) this.whenUpdatedCve();
+            RedHat.get(ids).then(() => { if (this.view === 'cve' && c.C === j) this.render(); }).catch(() => { });
+        }
+        return head + this.cveHTML(c.C);
+    },
+    whenUpdatedCve() { clearTimeout(this._cveT); this._cveT = setTimeout(() => { if (this.view === 'cve') { this.cve.key = ''; this.render(); } }, 4000); },
+    cveGo(text) {
+        const ids = this.cveIds(text);
+        this.cve.q = ids.length ? ids.join(' ') : String(text || '').trim();
+        try { if (ids.length || !text) localStorage.setItem('cyberview.new.cve', ids.join(' ')); } catch (e) { }
+        this.cve.key = ''; this.cve.open = false;
+        if (this.view !== 'cve') this.go('cve'); else this.render();
+    },
+    cveFilt(k) { this.cve.filter = k; this.render(); },
+    CVE_W: { manual: 'Fix by hand', blocked: '⚠ Automox blocked', later: '◷ Automox later', will: '⟳ Automox will patch', done: '✓ Installed, awaiting rescan', unknown: '? No Automox data' },
+    // the state in words with a symbol (an icon for "by hand": some computers cannot draw ✋)
+    cveSt(b) { return b === 'manual' ? ic('b-hand') + ' Fix by hand' : esc(this.CVE_W[b] || b); },
+    cveHTML(C) {
+        const ST = this.CVE_W, L = C.list, n = (b) => C.states[b] || 0, f = this.cve.filter;
+        const day = (t) => t ? new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
+        const RH = RedHat.cache;
+        const pct = (v) => (v * 100).toFixed(v < 0.1 ? 1 : 0) + '%';
+        const cards = C.per.map(p => {
+            const kv = C.kev[p.id], ep = C.epss[p.id], rh = RH.get(p.id);
+            const facts = [kv ? `<span class="st bad">${ic('b-flag')} Known exploited (CISA KEV${kv.added ? ', added ' + esc(kv.added) : ''}${kv.ransomware === 'Known' ? ', used by ransomware' : ''})</span>` : '<span class="t2">Not on the CISA known-exploited list</span>',
+                ep != null ? `EPSS ${pct(+ep)} chance of exploitation in 30 days` : ''].filter(Boolean).join(' · ');
+            const ax = App.cveAxText(p, C);
+            const rhel = L.filter(x => x.cves.includes(p.id) && RedHat.major(x.os));
+            const notAff = rh && !rh.none && !rh.error ? rhel.filter(x => RedHat.forMajor(rh, RedHat.major(x.os)).kind === 'not').length : 0;
+            return `<div class="card pad"><div class="row between"><h2 style="margin:0"><a class="mono" href="https://nvd.nist.gov/vuln/detail/${esc(p.id)}" target="_blank" rel="noopener noreferrer">${esc(p.id)} ${ic('b-arrow-square-out')}</a></h2>
+                <span>${p.machines ? `<strong class="mono">${fmtNum(p.machines)}</strong> machine${p.machines === 1 ? '' : 's'} with it open` : p.qids.length ? `Qualys checks for it (QID ${esc(p.qids.slice(0, 3).join(', '))}${p.qids.length > 3 ? '…' : ''}): <strong>no machine has it open now</strong>` : '<strong>Not in our Qualys data</strong>'}</span></div>
+                ${p.hid ? `<p class="small" style="margin:6px 0 0">${ic('b-flag')} Plus ${fmtNum(p.hid)} risk-accepted machine${p.hid === 1 ? '' : 's'}, not listed here (the classic site shows them with its Risk-accepted switch).</p>` : ''}
+                ${!p.qids.length ? `<div class="note warn" style="margin-top:8px">${ic('b-warning')} <strong>This does not mean we are not affected.</strong> No Qualys finding in our data names ${esc(p.id)}: either no scanned machine has it, or Qualys has no check for it yet (new CVEs can take a few days). Search the Qualys KnowledgeBase for ${esc(p.id)} to be sure.${C.axOnly.length ? ' Automox does list a waiting patch for it: see below.' : ''}</div>` : ''}
+                <p class="small" style="margin:8px 0 0">${facts}</p>
+                ${ax ? `<p class="small" style="margin:6px 0 0"><strong>${esc(ax)}</strong></p>` : ''}
+                ${rh && !rh.none && !rh.error ? `<p class="small" style="margin:6px 0 0">${esc(RedHat.summary(rh))} <a href="https://access.redhat.com/security/cve/${esc(p.id)}" target="_blank" rel="noopener noreferrer">Red Hat's page ${ic('b-arrow-square-out')}</a></p>` : ''}
+                ${notAff ? `<div class="note warn" style="margin-top:6px">${ic('b-warning')} Qualys flags ${fmtNum(notAff)} RHEL machine${notAff === 1 ? '' : 's'} on a release Red Hat says is <strong>not affected</strong>: check those findings (a back-ported fix or a false positive).</div>` : ''}</div>`;
+        }).join('');
+        const teams = [...L.reduce((m, x) => m.set(x.team, (m.get(x.team) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]);
+        const av = L.filter(x => x.state.b === 'manual' && x.axAvail).length, inet = L.filter(x => /internet/i.test(x.exposure)).length, t1 = L.filter(x => x.tier === 1).length;
+        const tile = (k, v, d) => `<div class="card pad"><div class="tiny muted" style="text-transform:uppercase;font-weight:600">${k}</div><div style="font-size:24px;font-weight:700" class="mono">${fmtNum(v)}</div><div class="tiny t2">${esc(d)}</div></div>`;
+        const tiles = L.length ? `<div class="grid-tiles" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:12px 0">
+            ${tile('Machines', L.length, teams.map(([t, v]) => `${t} ${v}`).join(' · '))}
+            ${C.ax ? tile('⟳ Automox will patch', n('will'), `within ${C.days} days${n('later') ? ` · ◷ ${n('later')} more later` : ''}`) + tile('⚠ Automox blocked', n('blocked'), 'patch waiting, not going on') : ''}
+            ${tile(ic('b-hand') + ' Fix by hand', n('manual'), av ? `${av} have an Automox patch to apply` : 'no Automox patch or agent')}
+            ${tile('Exposure', inet, `internet facing · ${t1} Tier 1`)}</div>` : '';
+        const notes = [];
+        if (C.fixed) notes.push(`✓ ${fmtNum(C.fixed)} machine${C.fixed === 1 ? '' : 's'} already fixed (Qualys saw it fixed).`);
+        if (C.stale || C.never) notes.push(`⚠ Could have it without showing here: ${[C.stale ? `${fmtNum(C.stale)} machine${C.stale === 1 ? '' : 's'} not scanned for over ${C.staleDays} days` : '', C.never ? `${fmtNum(C.never)} with no scan date` : ''].filter(Boolean).join(', ')}.`);
+        if (C.hidden.machines || C.hidden.findings) notes.push(`${C.hidden.machines ? fmtNum(C.hidden.machines) + ' risk-accepted machine' + (C.hidden.machines === 1 ? '' : 's') : ''}${C.hidden.machines && C.hidden.findings ? ' and ' : ''}${C.hidden.findings ? fmtNum(C.hidden.findings) + ' accepted finding' + (C.hidden.findings === 1 ? '' : 's') : ''} not listed${C.hidden.expiring ? ` (${fmtNum(C.hidden.expiring)} acceptance${C.hidden.expiring === 1 ? '' : 's'} ending within 30 days)` : ''}.`);
+        if (!C.ax) notes.push('No Automox data on the server, so the Automox column cannot say what Automox will do.');
+        const can = this.canEdit;
+        const acts = `<div class="row" style="margin:12px 0">
+            <button class="btn" onclick="UI.cveList('all')" ${L.length + C.axOnly.length ? '' : 'disabled'} title="Every machine with it open (and those Automox lists), one name per line: all ${fmtNum(L.length + C.axOnly.length)}, not only those shown">${ic('b-download-simple')} Machine list</button>
+            <button class="btn" onclick="UI.cveList('manual')" ${n('manual') + n('blocked') ? '' : 'disabled'} title="The machines Automox will not fix soon: by hand plus Automox blocked">${ic('b-download-simple')} Not by Automox</button>
+            <button class="btn" onclick="UI.cveCsv()" ${L.length + C.axOnly.length ? '' : 'disabled'} title="Every machine, with team, tier, exposure, priority, Automox state and patch">${ic('b-download-simple')} CSV</button>
+            ${can ? `<button class="btn" onclick="UI.cveTrack()" ${L.length ? '' : 'disabled'}>${ic('b-list-checks')} Track as a task</button>` : ''}
+            <button class="btn primary" onclick="UI.cveCopy()">${ic('b-chat-circle-text')} Copy summary for the cyber team</button></div><div id="track-box"></div>`;
+        const qHTML = C.qinfo.length ? `<div class="card"><div class="pad"><h2 style="margin:0">Qualys checks for ${C.ids.length === 1 ? 'it' : 'them'}</h2></div><div class="scroll"><table class="tbl"><tbody>${C.qinfo.map(q => `<tr class="click" data-k="${esc(q.qid)}" onclick="UI.openFix(this.dataset.k)" title="How to fix it"><td class="mono small t2" style="width:1%">${esc(q.qid)}</td><td>${esc(q.title)}${q.exploited ? ` <span class="st bad">${ic('b-flag')} exploited</span>` : ''}</td><td class="small t2">${q.patchable ? 'patch exists' : 'no patch (configuration or end of life)'}</td><td class="mono small" style="text-align:right">${fmtNum(q.open)} open</td></tr>`).join('')}</tbody></table></div></div>` : '';
+        const shown = f === 'all' ? L : L.filter(x => x.state.b === f);
+        const chip = (k, v) => v || k === 'all' ? `<button aria-pressed="${f === k}" onclick="UI.cveFilt('${k}')">${k === 'all' ? 'All' : this.cveSt(k)} <span class="mono">${fmtNum(v)}</span></button>` : '';
+        const row = (x) => `<tr class="click" data-n="${esc(x.name)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(x.originalName || x.name)}</span>${this.pen(x.name)}<div class="tiny muted">${esc(x.team)} · ${esc(x.service || 'Unclassified')} · ${esc(String(x.os || '').slice(0, 40))}</div></td>
+            <td class="small">${x.tier ? 'Tier ' + x.tier : '<span class="st warn">? not set</span>'}<div class="tiny muted">${esc(x.exposure)}</div></td>
+            <td>${x.pm <= 4 ? this.pBadge(x.pm) : ''}</td>
+            <td class="small"><strong>${this.cveSt(x.state.b)}</strong>${x.state.when ? ' · ' + esc(day(x.state.when)) : ''}<div class="tiny muted">${esc(x.state.why || '')}${x.state.approx ? ' ≈' : ''}${x.state.policy ? ' · ' + esc(x.state.policy) : ''}</div></td>
+            <td class="small mono hide-sm">${x.pkgs.length ? esc(x.pkgs.slice(0, 3).join(', ')) + (x.pkgs.length > 3 ? ' +' + (x.pkgs.length - 3) : '') : x.inst.length ? '<span class="t2">installed: ' + esc(x.inst.slice(0, 2).join(', ')) + '</span>' : '<span class="muted">–</span>'}</td>
+            <td class="small nowrap hide-sm">${esc(String(x.first || '').slice(0, 10))}</td></tr>`;
+        const table = L.length ? `<div class="card"><div class="pad"><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(L.length)})</h2><p class="tiny muted" style="margin:4px 0 8px">Click a machine for everything open on it. ✎ edits it. Priority follows the model chosen in step 3 (${esc(PriorityModel.preset(this.saved.preset).name)}), as on the Work list.${shown.length > 300 ? ` The first 300 of ${fmtNum(shown.length)} shown: Machine list and CSV have them all.` : ''}</p>
+                <div class="seg" role="group" aria-label="Automox state">${chip('all', L.length)}${['manual', 'blocked', 'later', 'will', 'done', 'unknown'].map(b => chip(b, n(b))).join('')}</div></div>
+            <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Tier</th><th>Priority</th><th>Automox</th><th class="hide-sm">Patch</th><th class="hide-sm">First found</th></tr></thead><tbody>${shown.slice(0, 300).map(row).join('') || '<tr><td colspan="6" class="empty">None.</td></tr>'}</tbody></table></div></div>` : '';
+        const axOnly = C.axOnly.length ? `<div class="card mt"><div class="pad"><h2 style="margin:0">Automox has a waiting patch, Qualys has not flagged it (${fmtNum(C.axOnly.length)})</h2><p class="tiny muted" style="margin:4px 0 0">Not scanned since, or Qualys checks it differently. Worth including. In the Machine list and CSV.</p></div>
+            <div class="scroll"><table class="tbl"><tbody>${C.axOnly.slice(0, 300).map(a => `<tr class="click" data-n="${esc(a.name)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(a.originalName || a.name)}</span>${this.pen(a.name)}<div class="tiny muted">${esc(a.team)}</div></td><td class="small">${a.when ? '⟳ next patch run ' + esc(day(a.when)) : '⚠ ' + esc(a.why)}</td><td class="small mono hide-sm">${esc(a.pkgs.slice(0, 3).join(', '))}</td></tr>`).join('')}</tbody></table></div></div>` : '';
+        const unm = C.axUnmatched.length ? `<p class="small t2">Also ${fmtNum(C.axUnmatched.length)} Automox device${C.axUnmatched.length === 1 ? '' : 's'} not in the register with a waiting patch for it: ${esc(C.axUnmatched.slice(0, 8).map(a => a.name).join(', '))}${C.axUnmatched.length > 8 ? '…' : ''}.</p>` : '';
+        return `${this.updNote(C)}<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px">${cards}</div>${tiles}
+            ${notes.length ? `<div class="small t2">${notes.map(t => `<p style="margin:4px 0">${esc(t)}</p>`).join('')}</div>` : ''}${acts}${qHTML ? qHTML + '<div class="mt"></div>' : ''}${table}${axOnly}${unm}`;
+    },
+    // every machine (never only those shown): risk-accepted machines are never in the answer
+    cveNames(which) {
+        const C = this.cve.C; if (!C) return [];
+        const rows = which === 'manual' ? C.list.filter(x => x.state.b === 'manual' || x.state.b === 'blocked') : C.list;
+        return [...new Set([...rows.map(x => x.name), ...(which === 'all' ? C.axOnly.map(a => a.name) : [])])];
+    },
+    cveFile(C) { return `cve-${C.ids.join('-').slice(0, 60)}-${C.team === 'ALL' ? 'all-teams' : C.team.replace(/[^A-Za-z0-9_-]+/g, '')}`.toLowerCase(); },
+    cveList(which) {
+        const C = this.cve.C, names = this.cveNames(which); if (!C || !names.length) return;
+        this.nameList(this.cveFile(C) + (which === 'manual' ? '-not-by-automox' : ''), names);
+        StorageService.toast(`Exported ${fmtNum(names.length)} machine names`);
+    },
+    cveCsv() {
+        const C = this.cve.C; if (!C) return;
+        const day = (t) => t ? new Date(t).toISOString().slice(0, 10) : '';
+        const rows = [['Machine', 'Name in Qualys', 'Team', 'Service', 'OS', 'Tier', 'Exposure', 'Priority', 'CVEs', 'QIDs', 'Automox', 'Why', 'Next patch run', 'Patch policy', 'Waiting patches', 'Installed', 'First found']];
+        C.list.forEach(x => rows.push([x.name, x.originalName || '', x.team, x.service, x.os, x.tier || '', x.exposure, x.pm <= 4 ? 'P' + x.pm : '', x.cves.join(' '), x.qids.join(' '), this.CVE_W[x.state.b] || x.state.b, x.state.why || '', day(x.state.when), x.state.policy || '', x.pkgs.join('; '), x.inst.join('; '), String(x.first || '').slice(0, 10)]));
+        C.axOnly.forEach(a => rows.push([a.name, a.originalName || '', a.team, '', '', a.tier || '', '', '', a.cves.join(' '), '', 'Automox lists a waiting patch; Qualys has not flagged it', a.why || '', day(a.when), '', a.pkgs.join('; '), '', '']));
+        this.download(this.cveFile(C) + '.csv', this.csvText(rows), 'text/csv');
+        StorageService.toast(`Exported ${fmtNum(rows.length - 1)} machines`);
+    },
+    cveSummary() {
+        const C = this.cve.C; if (!C) return '';
+        const L = [], n = (b) => C.states[b] || 0, list = C.list, ep = (c) => C.epss[c] != null ? '; EPSS ' + (C.epss[c] * 100).toFixed(1) + '%' : '';
+        const when = list.filter(x => x.state.b === 'will' && x.state.when).map(x => x.state.when);
+        L.push(`${C.ids.join(', ')}: CyberView lookup ${new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}${C.team !== 'ALL' ? ' (' + C.team + ' team)' : ''}`);
+        C.per.forEach(c => { const ax = App.cveAxText(c, C), rh = RedHat.cache.get(c.id);
+            L.push(`${c.id}: ${c.machines ? c.machines + ' machine' + (c.machines === 1 ? '' : 's') + ' affected' : (c.qids.length ? 'no machine has it open' : 'not in our Qualys data yet (not proof we are unaffected)')}${c.hid ? `, plus ${c.hid} risk-accepted machine${c.hid === 1 ? '' : 's'}` : ''}${C.kev[c.id] ? '; on the CISA KEV list' : ''}${ep(c.id)}`);
+            if (ax) L.push('  ' + ax); if (rh && !rh.none && !rh.error) L.push('  ' + RedHat.summary(rh)); });
+        if (C.qinfo.length) L.push(`Qualys checks: ${C.qinfo.map(q => 'QID ' + q.qid + ' ' + q.title).join('; ')}`);
+        if (list.length) {
+            const teams = [...list.reduce((m, x) => m.set(x.team, (m.get(x.team) || 0) + 1), new Map())].map(([t, v]) => `${t} ${v}`).join(', ');
+            L.push('', `Affected: ${list.length} machine${list.length === 1 ? '' : 's'} (${teams}); ${list.filter(x => /internet/i.test(x.exposure)).length} internet facing; ${list.filter(x => x.tier === 1).length} Tier 1`);
+            if (C.ax) {
+                L.push(`- Automox will patch: ${n('will')}${when.length ? ' (by ' + App.axDay(Math.max(...when)) + ')' : ''}`);
+                if (n('later')) L.push(`- Automox will patch later (after the next ${C.days} days): ${n('later')}`);
+                L.push(`- Automox patch waiting but blocked: ${n('blocked')}`);
+            }
+            const av = list.filter(x => x.state.b === 'manual' && x.axAvail).length;
+            L.push(`- Manual fix needed: ${n('manual')}${av ? ` (Automox has the patch for ${av} of them)` : ''}`);
+            if (n('done')) L.push(`- Installed by Automox, waiting for a Qualys rescan: ${n('done')}`);
+            if (n('unknown')) L.push(`- Automox state unknown: ${n('unknown')}`);
+        }
+        if (C.axOnly.length) L.push(`- Automox lists a waiting patch on ${C.axOnly.length} more machine${C.axOnly.length === 1 ? '' : 's'} Qualys has not flagged`);
+        if (C.fixed) L.push(`Already fixed: ${C.fixed}`);
+        if (C.hidden.machines || C.hidden.findings) L.push(`Not included: ${[C.hidden.machines ? C.hidden.machines + ' risk-accepted machine' + (C.hidden.machines === 1 ? '' : 's') : '', C.hidden.findings ? C.hidden.findings + ' accepted finding' + (C.hidden.findings === 1 ? '' : 's') : ''].filter(Boolean).join(', ')}`);
+        if (C.stale || C.never) L.push(`Caveat: ${C.stale ? C.stale + ' machines not scanned for over ' + C.staleDays + ' days' : ''}${C.stale && C.never ? ', ' : ''}${C.never ? C.never + ' with no scan date' : ''}`);
+        return L.join('\n');
+    },
+    cveCopy() {
+        const t = this.cveSummary(); if (!t) return;
+        const done = () => StorageService.toast('Summary copied: paste it into your reply');
+        if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, () => prompt('Copy the summary:', t)); else prompt('Copy the summary:', t);
+    },
+    async cveTrack() {
+        const C = this.cve.C, box = document.getElementById('track-box'); if (!C || !box) return;
+        if (box.innerHTML) { box.innerHTML = ''; return; }
+        const p = Math.min(5, ...C.list.map(x => x.pm)), names = C.list.map(x => x.name).filter(nm => !StorageService.isRetired(nm));
+        const src = { kind: 'cve', key: C.ids.join(','), label: `${C.ids.join(', ')} · QIDs ${C.qids.slice(0, 6).join(', ')}${C.qids.length > 6 ? '…' : ''}`, qids: C.qids };
+        const tracked = new Map(); C.qids.forEach(qq => RemediationService.trackedAssets('qid', qq).forEach((id, nm) => tracked.set(nm, id)));
+        const reg = new Map(StorageService.peek(StorageService.KEYS.ASSET_REGISTER).map(r => [r.normalizedName, r]));
+        names.sort((a, b) => ((reg.get(a) || {}).owner || '').localeCompare((reg.get(b) || {}).owner || '') || a.localeCompare(b));
+        const dueIso = RemediationService.dueFor({ type: 'vuln', tier: Math.min(p, 4) });
+        if (this.dstack.length && !document.getElementById('drawer').classList.contains('hidden')) this.closeDrawer();      // one New task form at a time
+        box.innerHTML = await this.trackHTML({ src, names, p: p > 4 ? 4 : p, title: `Fix ${C.ids.join(', ')}` }, tracked, dueIso);
+    },
+    // one machine name per line (the name as Qualys knows it), every machine given: no hidden filters from the classic site
+    nameList(file, names) {
+        const reg = new Map(StorageService.peek(StorageService.KEYS.ASSET_REGISTER).map(r => [r.normalizedName, r]));
+        const out = [...new Set(names.map(a => String((reg.get(a) || {}).originalName || a).trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y));
+        this.download(`${file}_${new Date().toISOString().slice(0, 10)}.txt`, out.join('\n') + '\n');
+    },
+    // ---- downloads: a file from text, and CSV text from rows (Excel-safe: a cell starting = + - @ is quoted as text)
+    download(name, text, type = 'text/plain') {
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type }));
+        a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    },
+    csvText(rows) {
+        const cell = (v) => { let s = v == null ? '' : String(v); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+        return '﻿' + rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
     },
 
     // ---------- Step 2, Waiting for review: the Review Queue with Seen by (which data sources still see each new machine)
@@ -874,6 +1058,7 @@ const UI = {
         let list = items.filter(it => match(it, f));
         if (q) list = list.filter(it => [it.normalizedName, it.originalName, it.ipAddress, it.detectedService, it.suggestedOwner].some(v => String(v || '').toLowerCase().includes(q)));
         this._qShown = list.map(it => it.id);
+        this._qList = { list, E, SB };
         // icons, not the 🕳 / ⏳ emoji, which some computers cannot draw
         const opts = [['ALL', '', 'Any', items.length], ['MISS:ALL', 'b-x-circle', 'All sources missing', items.filter(it => match(it, 'MISS:ALL')).length],
             ...SB.srcs.map(x => ['MISS:' + x.id, 'b-warning', `${x.label} missing`, items.filter(it => match(it, 'MISS:' + x.id)).length]), ['SEEN', 'b-check-circle', 'Seen recently', items.filter(it => match(it, 'SEEN')).length]];
@@ -890,7 +1075,8 @@ const UI = {
         return `${SB.pending ? '<div class="note mb">⟳ Loading Automox: the Automox column fills in when it arrives.</div>' : ''}${junk}
             <div class="card"><div class="pad"><p class="t2 small" style="margin:0 0 10px">${esc(lead)}${this.team === 'ALL' ? '' : ' Showing machines suggested for ' + esc(this.team) + ' or for no team.'}</p>
                 <div class="row between"><div class="seg" role="group" aria-label="Seen by">${seg}</div>
-                <input class="in" type="search" placeholder="Search name, IP, service…" value="${esc(this.mach.q)}" oninput="UI.mach.q=this.value; clearTimeout(UI._mt); UI._mt=setTimeout(()=>UI.render(), 250)" aria-label="Search machines waiting for review"></div></div>
+                <span class="row"><button class="btn sm" onclick="UI.queueExport()" ${list.length ? '' : 'disabled'} title="All ${fmtNum(list.length)} machines shown by this filter and search, as CSV (not only the first ${fmtNum(Math.min(list.length, 150))})">${ic('b-download-simple')} CSV</button>
+                <input class="in" type="search" placeholder="Search name, IP, service…" value="${esc(this.mach.q)}" oninput="UI.mach.q=this.value; clearTimeout(UI._mt); UI._mt=setTimeout(()=>UI.render(), 250)" aria-label="Search machines waiting for review"></span></div></div>
             <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Team</th><th>Service</th><th>Seen by</th><th class="hide-sm">Why it is here</th>${can ? '<th></th>' : ''}</tr></thead><tbody>
             ${shown.map(it => `<tr><td><span class="machine">${esc(it.originalName || it.normalizedName)}</span><div class="tiny muted mono">${esc(it.ipAddress || '')}</div></td>
                 <td>${can ? teamSel(it) : esc(it.suggestedOwner || 'Unknown')}<div class="tiny muted">${esc(it.ownershipSource && it.ownershipSource !== 'Unknown' ? 'from ' + it.ownershipSource : 'no rule matched')}</div></td>
@@ -899,6 +1085,23 @@ const UI = {
                 ${can ? `<td class="nowrap"><button class="btn sm primary" data-id="${esc(it.id)}" onclick="UI.qApprove(this.dataset.id)" title="Add it to the register with this team">${ic('b-check-circle')} Approve</button> <button class="btn sm" data-id="${esc(it.id)}" onclick="UI.qReject([this.dataset.id])" title="Junk: drop it and its findings; later syncs will not add it again">${ic('b-x-circle')} Reject</button></td>` : ''}</tr>`).join('') || `<tr><td colspan="6" class="empty">${items.length ? 'No machine matches.' : '✓ Nothing waiting for review.'}</td></tr>`}
             </tbody></table></div>${list.length > shown.length ? `<p class="pad small muted">Showing the first ${shown.length} of ${fmtNum(list.length)}: search or filter to narrow it.</p>` : ''}
             <p class="pad tiny muted" style="margin:0">Approve adds the machine to the register with the team chosen; then set its tier and exposure in the other tabs. Reject drops it with its findings, and later Qualys syncs do not add it again. The same Review Queue as the classic site.</p></div>`;
+    },
+    // v4.48: every list of machines can be exported whole (Machines tabs, Waiting for review, a fix, a CVE)
+    machExport(kind) {
+        const M = this._machList; if (!M || !M.list.length) return;
+        const file = 'machines-' + M.label.toLowerCase().replace(/[^a-z0-9]+/g, '-') + (this.team === 'ALL' ? '' : '-' + this.team.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+        if (kind === 'list') { this.nameList(file, M.list.map(r => r.normalizedName)); StorageService.toast(`Exported ${fmtNum(M.list.length)} machine names`); return; }
+        const rows = [['Machine', 'Name in Qualys', 'Team', 'Service', 'Tier', 'Exposure', 'Environment', 'Status', 'OS', 'IP', 'Last seen', ...(M.tab === 'unseen' ? ['Missing from'] : [])]];
+        M.list.forEach(r => rows.push([r.normalizedName, r.originalName || '', r.owner || '', r.service || '', StatusEngine.tierOf(r) ? 'Tier ' + StatusEngine.tierCode(r) : '', r.exposure || '', r.environment || '', r.status || '', r.os || '', r.ipv4Address || '', r.lastSeen ? String(r.lastSeen).slice(0, 10) : '', ...(M.tab === 'unseen' ? [M.why(r)] : [])]));
+        this.download(file + '.csv', this.csvText(rows), 'text/csv');
+        StorageService.toast(`Exported ${fmtNum(M.list.length)} machines`);
+    },
+    queueExport() {
+        const Q = this._qList; if (!Q || !Q.list.length) return;
+        const rows = [['Machine', 'Name in Qualys', 'IP', 'Suggested team', 'Team from', 'Service', 'Seen by', 'Why it is here']];
+        Q.list.forEach(it => { const e = Q.E(it); rows.push([it.normalizedName, it.originalName || '', it.ipAddress || '', it.suggestedOwner || '', it.ownershipSource || '', it.detectedService || '', e ? (e.miss.length ? app.missLabel(e) : 'Seen recently') : '', it.reason || '']); });
+        this.download('machines-waiting-for-review.csv', this.csvText(rows), 'text/csv');
+        StorageService.toast(`Exported ${fmtNum(Q.list.length)} machines`);
     },
     qApprove(id) {
         const it = ReviewQueueService.getQueue().find(x => x.id === id); if (!it) return;
@@ -1296,9 +1499,14 @@ const UI = {
         const reg = (n) => (this.data.regMap.get(n) || StorageService.peek(StorageService.KEYS.ASSET_REGISTER).find(r => r.normalizedName === n) || {});
         const names = [...g.machines].filter(n => !StorageService.isRetired(n)).sort((a, b) => (reg(a).owner || '').localeCompare(reg(b).owner || '') || a.localeCompare(b));
         const due = Math.min(...g.items.map(x => x.e.due || Infinity)), dueIso = isFinite(due) ? new Date(Math.max(due, Date.now())).toISOString().slice(0, 10) : RemediationService.dueFor({ type: 'vuln', tier: g.p });
-        const people = await RemediationService.people().catch(() => []);
-        this._track = { src, names, p: g.p, title: `Fix: ${g.family ? 'install the newest ' + g.title : plain(g.title)}` };
-        box.innerHTML = `<div class="note mt"><h3>${ic('b-list-checks')} New task</h3>
+        box.innerHTML = await this.trackHTML({ src, names, p: g.p, title: `Fix: ${g.family ? 'install the newest ' + g.title : plain(g.title)}` }, tracked, dueIso);
+    },
+    // v4.48: the New task form, shared by How to fix and the CVE page. T = { src, names, p, title }
+    async trackHTML(T, tracked, dueIso) {
+        const people = await RemediationService.people().catch(() => []), names = T.names, g = { p: T.p };
+        const reg = (n) => (this.data && this.data.regMap && this.data.regMap.get(n)) || StorageService.peek(StorageService.KEYS.ASSET_REGISTER).find(r => r.normalizedName === n) || {};
+        this._track = T;
+        return `<div class="note mt"><h3>${ic('b-list-checks')} New task</h3>
             <label class="flabel" for="tk-title">Title</label><input id="tk-title" class="in" style="width:100%" maxlength="300" value="${esc(this._track.title)}">
             <div class="row between mt"><span class="flabel">Machines (${fmtNum(names.length)})</span><span class="small"><button class="linkbtn" onclick="document.querySelectorAll('.tk-m').forEach(c => c.checked = true)">all</button> · <button class="linkbtn" onclick="document.querySelectorAll('.tk-m').forEach(c => c.checked = false)">none</button></span></div>
             <div class="mlist">${names.map((n, i) => `<label><input type="checkbox" class="tk-m" data-i="${i}" ${tracked.has(n) ? '' : 'checked'}> ${esc(reg(n).originalName || n)} <span class="tiny muted">${esc(reg(n).owner || 'Unknown')}${tracked.has(n) ? ' · already in ' + esc(tracked.get(n)) : ''}</span></label>`).join('')}</div>
@@ -1317,7 +1525,7 @@ const UI = {
         const title = $('tk-title').value.trim(); if (!title) return err('Give the task a title.');
         const picked = [...document.querySelectorAll('.tk-m')].filter(c => c.checked).map(c => T.names[+c.dataset.i]);
         if (!picked.length) return err('Tick at least one machine.');
-        const ownerOf = (n) => (this.data.regMap.get(n) || StorageService.peek(StorageService.KEYS.ASSET_REGISTER).find(r => r.normalizedName === n) || {}).owner || 'Unknown';
+        const ownerOf = (n) => ((this.data && this.data.regMap && this.data.regMap.get(n)) || StorageService.peek(StorageService.KEYS.ASSET_REGISTER).find(r => r.normalizedName === n) || {}).owner || 'Unknown';
         const base = { type: 'vuln', title, source: T.src, priority: 'P' + T.p, priorityRank: T.p, assignee: $('tk-assignee') ? $('tk-assignee').value : '', due: $('tk-due').value, status: 'Open', ticket: $('tk-ticket').value.trim(), comment: $('tk-comment').value };
         const chk = RemediationVerifier.reasons({ source: T.src }, {});
         const asA = (l) => l.map(n => ({ name: n, state: 'open', chk, team: ownerOf(n) }));
@@ -1325,7 +1533,7 @@ const UI = {
         if ($('tk-perteam').checked) { const by = new Map(); picked.forEach(n => { const o = ownerOf(n); if (!by.has(o)) by.set(o, []); by.get(o).push(n); }); tasks = [...by].map(([team, l]) => ({ ...base, team, assets: asA(l) })); }
         else tasks = [{ ...base, team: ownerOf(picked[0]), assets: asA(picked) }];
         btn.disabled = true;
-        try { const made = await RemediationService.create(tasks); StorageService.toast(`Created ${made.map(t => t.id).join(', ')}`); this.stale = true; await this.paintDrawer(); this.render(); }
+        try { const made = await RemediationService.create(tasks); StorageService.toast(`Created ${made.map(t => t.id).join(', ')}`); this.stale = true; if (this.dstack.length && !document.getElementById('drawer').classList.contains('hidden')) await this.paintDrawer(); this.render(); }
         catch (e) { err(e.message); btn.disabled = false; }
     },
 

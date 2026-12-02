@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 import automox
+import cve
 import eol
 import epss
 import redhat
@@ -32,7 +33,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.47.3"
+VERSION = "4.48.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -525,6 +526,7 @@ def _q_dataset(cur, keys):
             F = rules.load_findings(cur, kev=set(kvd), epss=ep)
             F["kevAdded"] = {c: rules.to_ms(v.get("added")) for c, v in kvd.items()}
             F["kevInfo"] = kvd
+            F["epssCve"] = ep                   # v4.48: per CVE, for CVE Lookup
         if L is None:
             L = rules.load_light(cur)
         D = {**L, **F}
@@ -973,6 +975,24 @@ def q_machine(name: str, model: str = "", at: str = ""):
     auto = {str(t).lower() for t in (D["statusStored"].get("automoxTeams") or [So.get("mainTeam") or (So["teams"][0] if So.get("teams") else "Unknown")])}
     seen = work.missing_for(r, D["scans"], A, A["match"] if A else {}, D["statusStored"], auto, now)
     out = {"at": now, "updating": upd, "preset": M["preset"], "machine": r, "findings": len(items), "rows": [work.row_out(g) for g in G], "automox": A is not None, "device": dev, "seen": seen}
+    return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/q/cve")
+def q_cve(ids: str, team: str = "ALL", model: str = "", at: str = "", rows: int = 1):
+    """v4.48 CVE Lookup: every machine with these CVEs open (risk-accepted ones counted, not listed) and what Automox will do,
+    worked out as the classic site's CVE page does (cve.lookup). rows=0: the counts only."""
+    want = cve.cve_ids(ids)
+    if not want:
+        raise HTTPException(400, "no CVE number in ids (e.g. CVE-2024-6387)")
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, base, upd = _q_ctx(cur, at)
+    M = _q_model(D, model)
+    C = cve.lookup(D, A, _q_ann(D, now), want, team, now, base, M)
+    ep = D.get("epssCve") or {}
+    out = {**{k: v for k, v in C.items() if k != "list"}, "at": now, "updating": upd, "preset": M["preset"], "machines": len(C["list"]),
+           "states": {b: sum(1 for x in C["list"] if x["state"]["b"] == b) for b in cve.STATE_ORDER},
+           "epss": {c: ep[c] for c in want if c in ep}, "list": [cve.row_out(x) for x in C["list"]] if rows else []}
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 

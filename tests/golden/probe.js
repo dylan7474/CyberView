@@ -115,10 +115,22 @@
         UI.stale = true; UI._wc = null; await UI.load();
         const row = (x) => `${x.key}|P${x.p}|${x.machines.size}|${x.due && isFinite(x.due) ? Math.round(x.due) : 0}`;
         const page = () => document.getElementById('page').innerText;
-        for (const v of ['home', 'data', 'machines', 'model', 'work']) {
+        for (const v of ['work', 'data', 'machines', 'model', 'cve']) {
             UI.view = v; await UI.render(); await new Promise(r => setTimeout(r, 400));      // the model page's pyramid comes after a short pause
             const t = page();
             out.views[v] = /Could not draw/.test(t) ? 'error: ' + t.slice(0, 200) : t.length > 100 ? 'ok' : 'empty';
+        }
+        // v4.50: the Work list is the front page; Setup (Data, Machines, Priority model) only for administrators
+        {
+            const me = StorageService.me, bar = () => document.getElementById('steps').innerText;
+            UI.view = 'work'; await UI.render();
+            const adminSees = /Setup/.test(bar()) && /Work list/.test(bar()) && /CVEs/.test(bar()) && !/Home/.test(bar());
+            StorageService.me = { ...(me || {}), role: 'viewer', open: false };
+            location.hash = 'data'; UI.fromHash(); await new Promise(r => setTimeout(r, 300));
+            const viewerKept = UI.view === 'work' && !/Setup/.test(bar());
+            StorageService.me = me; location.hash = 'work'; UI.fromHash(); await new Promise(r => setTimeout(r, 300));
+            location.hash = ''; UI.fromHash(); await new Promise(r => setTimeout(r, 300));
+            out.setup = adminSees && viewerKept && UI.view === 'work' ? 'ok' : `admin bar ${adminSees ? 'ok' : JSON.stringify(bar())}, viewer ${viewerKept ? 'kept out' : 'got in: ' + UI.view}, front page ${UI.view}`;
         }
         out.pyramid = document.getElementById('m-pyr') ? 'missing' : 'n/a';
         UI.view = 'model'; await UI.render(); await new Promise(r => setTimeout(r, 600));

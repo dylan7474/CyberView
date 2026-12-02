@@ -1,7 +1,7 @@
         // CyberView engine and classic pages (v4.39.0): moved out of index.html unchanged so the new-look site (new/index.html)
         // can use the very same data, rules and editing code. index.html loads this file, then starts the classic app.
         // The release, shown by both sites (classic sidebar, new-look header). Bump it with server/app.py VERSION and the ?v= on both pages.
-        const APP_VERSION = '4.49.0', APP_VERSION_DATE = '2 Dec 2026';
+        const APP_VERSION = '4.50.0', APP_VERSION_DATE = '2 Dec 2026';
         // ==========================================
         // SINGLE INSTANCE CLASSES
         // ==========================================
@@ -3926,7 +3926,7 @@
                 // Recount old summaries first, then apply a Qualys API sync nobody has applied yet (editors, server mode).
                 StatusEngine.ensureGoLive();
                 (async () => { await this.recountVulnSummaries(); if (StorageService.mode === 'server') { /* the demo applies its syncs itself */ await this.qxApply(true); this.qxWatch(); if (this.qx?.job?.running) this.qxPoll(); } })();
-                this.switchView('dashboard');
+                this.switchView(location.hash === '#org' ? 'org' : 'dashboard');      // v4.50: the new site's Setup links here
                 document.getElementById('report-date-main').textContent = new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric', day: 'numeric' });
             }
 

@@ -333,6 +333,9 @@ async def server(url, update, user, password):
         print(f"  {'PASS' if panels else 'FAIL'} the How to fix and machine panels from the server (fix {L.get('fix')}, {L.get('fixAutomox')}, machine {L.get('machine')}; Machine list export {L.get('machineList')} machines)")
         csv_ok = L.get("csvLines") == L.get("findings")
         print(f"  {'PASS' if csv_ok else 'FAIL'} the CSV from the server has one line per finding ({L.get('csvLines')} of {L.get('findings')})")
+        setup_ok = L.get("setup") == "ok"
+        print(f"  {'PASS' if setup_ok else 'FAIL'} the Work list is the front page; Setup (Data, Machines, Priority model) is in the bar for administrators and a viewer cannot open it ({L.get('setup')})")
+        ok &= setup_ok
         cve_ok = L.get("cvePage") == "ok" and L.get("cvePens") in ("every row", "viewer") and str(L.get("cveExport")).startswith("all") and L.get("machExports") == "ok"
         print(f"  {'PASS' if cve_ok else 'FAIL'} the CVEs page from the server ({L.get('cvePage')}; ✎ on {L.get('cvePens')}; Machine list and CSV {L.get('cveExport')}) and every Machines list exports whole with ✎ on each row ({L.get('machExports')})")
         ok &= bool(lean_ok and views_ok and same_t and panels and csv_ok and cve_ok)

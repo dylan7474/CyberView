@@ -233,6 +233,14 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 @keyframes slideIn { from { transform: translateX(40px); opacity: .4; } to { transform: none; opacity: 1; } }
 .drawer .dhead { position: sticky; top: 0; z-index: 2; background: var(--surface); border-bottom: 1px solid var(--line); padding: 14px 18px; display: flex; gap: 12px; align-items: flex-start; }
 .drawer .dbody { padding: 16px 18px 40px; display: grid; gap: 14px; }
+/* v4.52: a fix or a machine is a full page, not a pop-out */
+.fullpage .dhead { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; display: flex; gap: 12px; align-items: flex-start; margin-bottom: 14px; }
+.fullpage .dbody { display: grid; gap: 14px; }
+.fullpage [data-fpanel][hidden] { display: none; }
+.fullpage h2 .icn { color: var(--c, var(--accent)); }
+.answer { border: 2px solid var(--accent); }
+.answer .big { font-size: 19px; font-weight: 750; line-height: 1.35; margin: 4px 0 10px; }
+.answer .who { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 14px; }
 .drawer h2 .icn { color: var(--c, var(--accent)); }
 .drawer .close { margin-left: auto; border: 1px solid var(--line); background: var(--surface); border-radius: 9px; width: 34px; height: 34px; cursor: pointer; font-size: 18px; line-height: 1; flex: 0 0 auto; }
 .howto { border-left: 4px solid var(--s4); }
@@ -347,7 +355,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.51.0"></script>
+<script src="app.js?v=4.52.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -535,7 +543,7 @@ class PriorityModel {
 
 // ------------------------------------------------------------------ the page
 const UI = {
-    view: 'work', team: 'ALL', M: null, saved: null, data: null, stale: false, seq: 0,
+    view: 'work', arg: '', _hist: [], _skipHash: null, fixTab: 'how', team: 'ALL', M: null, saved: null, data: null, stale: false, seq: 0,
     work: { p: 'ALL', kev: false, overdue: false, q: '', shown: 40, open: new Set(), fam: true },
     mach: { tab: 'queue', q: '', seen: 'ALL', sel: new Set() },
     get canEdit() { const me = StorageService.me; return !(me && me.role === 'viewer'); },
@@ -555,7 +563,7 @@ const UI = {
         const me = StorageService.me;
         document.getElementById('who').textContent = StorageService.mode === 'server' ? (me ? `${me.user} · ${me.role}` : '') : 'Stored in this browser';
         window.addEventListener('hashchange', () => this.fromHash());
-        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.getElementById('drawer').classList.contains('hidden') && document.getElementById('modal-edit-asset').classList.contains('hidden')) this.closeDrawer(); });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ['fix', 'machine'].includes(this.view) && document.getElementById('modal-edit-asset').classList.contains('hidden') && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '')) this.back(); });
         this.fromHash();
     },
     paintFoot() {
@@ -564,7 +572,12 @@ const UI = {
         f.textContent = `CyberView v${APP_VERSION} · ${APP_VERSION_DATE} · the classic site (top right) runs the same release · ${src}`;
     },
     fromHash() {
-        const h = (location.hash || '').replace('#', ''), v0 = h === 'home' ? 'work' : ['data', 'machines', 'model', 'work', 'cve'].includes(h) ? h : 'work';
+        const h = (location.hash || '').replace('#', '');
+        { const H = this._hist; if (H.length > 1 && H[H.length - 2] === h) H.pop(); else if (H[H.length - 1] !== h) H.push(h); }      // for ← Back
+        if (this._skipHash === h) { this._skipHash = null; return; }          // openFix / openMachine drew it already
+        const m = h.match(/^(fix|machine)\/(.+)$/);                          // v4.52: a fix or a machine, full page
+        if (m) { this.view = m[1]; try { this.arg = decodeURIComponent(m[2]); } catch (e) { this.arg = m[2]; } this.render(); return; }
+        const v0 = h === 'home' ? 'work' : ['data', 'machines', 'model', 'work', 'cve'].includes(h) ? h : 'work';
         const v = this.SETUP.includes(v0) && !this.isAdmin ? 'work' : v0;          // v4.50: Setup is for administrators
         if (v !== v0) StorageService.toast('Setup is for administrators: ask one to change the data sources, machines or priority model.');
         this.view = v; this.render();
@@ -578,7 +591,7 @@ const UI = {
         const s = document.getElementById('theme'); if (s) s.value = t;
     },
     // after an edit, a sync or new scores: build again and redraw what is on screen
-    refresh() { this.stale = true; this.qGen++; this.render(); if (this.dstack.length && !document.getElementById('drawer').classList.contains('hidden')) this.paintDrawer(); },
+    refresh() { this.stale = true; this.qGen++; this.render(); },
 
     // ---------- shared data: the team's open findings, each with the model's view
     async load() {
@@ -745,13 +758,14 @@ const UI = {
         if (!this.saved) return;          // not started yet (a sync finishing during the first load)
         this.paintSteps();
         const el = document.getElementById('page'), seq = ++this.seq;
-        const V = { data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork, cve: this.vCve }[this.view];
+        const V = { data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork, cve: this.vCve, fix: this.vFix, machine: this.vMachine }[this.view];
         try {
             if (!this.data || this.data.team !== this.team) el.innerHTML = '<p class="loading">Working it out…</p>';
             const html = await V.call(this);
             if (seq !== this.seq) return;
             el.innerHTML = (this.SETUP.includes(this.view) ? this.setupTabs() : '') + html;
             if (this.view === 'model') this.paintModel();
+            if (this.view === 'fix' && this._fixCtx) { const { q, list } = this._fixCtx; app.inspRedHat(q, list).catch(() => { }); }
             this.paintFoot();
             this.bindCharts(el);
             if (this.view === 'work' || this.SETUP.includes(this.view)) this.paintSteps();      // badges follow the newest numbers
@@ -1151,7 +1165,6 @@ const UI = {
         const reg = new Map(StorageService.peek(StorageService.KEYS.ASSET_REGISTER).map(r => [r.normalizedName, r]));
         names.sort((a, b) => ((reg.get(a) || {}).owner || '').localeCompare((reg.get(b) || {}).owner || '') || a.localeCompare(b));
         const dueIso = RemediationService.dueFor({ type: 'vuln', tier: Math.min(p, 4) });
-        if (this.dstack.length && !document.getElementById('drawer').classList.contains('hidden')) this.closeDrawer();      // one New task form at a time
         box.innerHTML = await this.trackHTML({ src, names, p: p > 4 ? 4 : p, title: `Fix ${C.ids.join(', ')}` }, tracked, dueIso);
     },
     // one machine name per line (the name as Qualys knows it), every machine given: no hidden filters from the classic site
@@ -1514,31 +1527,51 @@ const UI = {
     // Same data and rules as the classic fix and machine pages (vendor solution, Automox per machine, Red Hat,
     // public fix data, AI plan, tasks, comments); only the layout is new.
     // =========================================================================================================
-    dstack: [],
-    async openFix(key, push = false) { await this.showDrawer({ kind: 'fix', key }, push); },
-    async openMachine(name, push = true) { await this.showDrawer({ kind: 'machine', name }, push); },
-    async showDrawer(entry, push) {
-        const el = document.getElementById('drawer'), panel = document.getElementById('drawer-panel');
-        if (!push || el.classList.contains('hidden')) this.dstack = [];
-        this.dstack.push(entry);
-        el.classList.remove('hidden'); document.body.style.overflow = 'hidden';
-        panel.innerHTML = '<p class="loading">Working it out…</p>';
-        await this.paintDrawer();
+    // v4.52: a fix and a machine are full pages (#fix/<key>, #machine/<name>), with ← Back; the browser's Back works too
+    openFix(key) { return this.openPage('fix', key); },
+    openMachine(name) { return this.openPage('machine', name); },
+    openPage(view, arg) {
+        const h = view + '/' + encodeURIComponent(arg);
+        if (view === 'fix' && (this.view !== 'fix' || this.arg !== arg)) this.fixTab = 'how';
+        this.view = view; this.arg = arg; window.scrollTo(0, 0);
+        if (location.hash.replace('#', '') !== h) { this._skipHash = h; location.hash = h; }
+        return this.render();
     },
-    async paintDrawer() {
-        const panel = document.getElementById('drawer-panel'), e = this.dstack[this.dstack.length - 1]; if (!e) return this.closeDrawer();
-        try { panel.innerHTML = e.kind === 'fix' ? await this.fixHTML(e.key) : await this.machineHTML(e.name); }
-        catch (err) { console.error('[new] drawer', err); panel.innerHTML = `<div class="dbody"><span class="st bad">✗ Could not show this</span> ${esc(err.message)}</div>`; }
-        panel.scrollTop = 0;
-        const c = panel.querySelector('.close'); if (c) c.focus();
-        if (e.kind === 'fix' && this._fixCtx) { const { q, list } = this._fixCtx; app.inspRedHat(q, list).catch(() => { }); }
+    back() { if (this._hist.length > 1) history.back(); else this.go('work'); },
+    closeDrawer() { const d = document.getElementById('drawer'); if (d) d.classList.add('hidden'); document.body.style.overflow = ''; },
+    async vFix() { return `<div class="fullpage">${await this.fixHTML(this.arg)}</div>`; },
+    async vMachine() { this._fixCtx = null; return `<div class="fullpage">${await this.machineHTML(this.arg)}</div>`; },
+    dHead(icn, sc, eyebrow, title, sub = '', right = '') {
+        return `<div class="dhead sc${sc}"><span class="icbox md">${ic(icn)}</span><div style="min-width:0;flex:1"><div class="eyebrow">${eyebrow}</div><h1 style="margin:2px 0;font-size:22px">${title}</h1>${sub}</div>
+            <span class="row" style="margin-left:auto">${right}<button class="btn" onclick="UI.back()" title="Back (Esc)"><span style="display:inline-block;transform:scaleX(-1)">${ic('b-arrow-right')}</span> Back</button></span></div>`;
     },
-    drawerBack() { this.dstack.pop(); if (this.dstack.length) this.paintDrawer(); else this.closeDrawer(); },
-    closeDrawer() { document.getElementById('drawer').classList.add('hidden'); document.body.style.overflow = ''; this.dstack = []; this._fixCtx = null; },
-    dHead(icn, sc, eyebrow, title, sub = '') {
-        const back = this.dstack.length > 1 ? `<button class="btn sm" onclick="UI.drawerBack()" title="Back">${ic('b-arrow-right')} Back</button>` : '';
-        return `<div class="dhead sc${sc}"><span class="icbox md">${ic(icn)}</span><div style="min-width:0"><div class="eyebrow">${eyebrow}</div><h2 style="margin:2px 0">${title}</h2>${sub}</div>
-            <span class="row" style="margin-left:auto; flex-wrap:nowrap">${back.replace(ic('b-arrow-right'), '<span style="display:inline-block;transform:scaleX(-1)">' + ic('b-arrow-right') + '</span>')}<button class="close" onclick="UI.closeDrawer()" aria-label="Close">×</button></span></div>`;
+    fixTabGo(t) {
+        this.fixTab = t;
+        document.querySelectorAll('[data-ftab]').forEach(el => { const on = el.dataset.ftab === t; el.classList.toggle('primary', on); el.setAttribute('aria-selected', on); });
+        document.querySelectorAll('[data-fpanel]').forEach(el => { el.hidden = el.dataset.fpanel !== t; });
+    },
+    // the machine family for the By operating system table: Windows Server 2019, RHEL 8, Ubuntu 22.04…
+    osFam(os) {
+        const s = String(os || '').trim(); let m;
+        if (!s) return 'Unknown OS';
+        if ((m = s.match(/Windows Server \d{4}( R2)?/i))) return m[0].replace(/^windows server/i, 'Windows Server');
+        if ((m = s.match(/Windows (11|10|8\.1|7)\b/i))) return 'Windows ' + m[1];
+        if (/windows/i.test(s)) return 'Windows (other)';
+        if ((m = s.match(/(?:Red Hat Enterprise Linux|RHEL)\D*(\d+)/i))) return 'RHEL ' + m[1];
+        if ((m = s.match(/(CentOS|Rocky|AlmaLinux|Oracle Linux|SUSE|SLES)\D*(\d+)/i))) return m[1] + ' ' + m[2];
+        if ((m = s.match(/Ubuntu\D*(\d+\.\d+)/i))) return 'Ubuntu ' + m[1];
+        if ((m = s.match(/Debian\D*(\d+)/i))) return 'Debian ' + m[1];
+        return s.split(/\s+/).slice(0, 2).join(' ');
+    },
+    fixCsv() {
+        const c = this._fixCtx; if (!c) return;
+        const rows = [['Machine', 'Team', 'Service', 'OS', 'Priority', 'Due', 'Automox', 'When', 'Why', 'Packages', 'First found', 'Age (days)', 'QIDs']];
+        c.rows.forEach(({ x, a }) => { const r = c.reg(x.d.asset);
+            rows.push([r.originalName || x.d.asset, r.owner || 'Unknown', r.service || 'Unclassified', r.os || '', 'P' + x.e.p, x.e.due ? new Date(x.e.due).toISOString().slice(0, 10) : '',
+                a ? ({ will: 'will install', later: 'later', blocked: 'blocked', manual: 'by hand', done: 'installed' }[a.b] || a.b) : '', a && a.when ? new Date(a.when).toISOString().slice(0, 10) : '', a ? a.why || '' : '', a ? (a.pkgs || []).join('; ') : '',
+                String(x.d.first || '').slice(0, 10), x.d.age || 0, (x.qids || [x.d.qid]).join(' ')]); });
+        this.download(`machines-${String(c.g.family ? c.g.title : 'qid-' + c.g.qid).replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(0, 60)}.csv`, this.csvText(rows), 'text/csv');
+        StorageService.toast(`Exported ${fmtNum(c.rows.length)} machines`);
     },
     // the fix group for a key: from the chosen team, else from every team (a machine's finding may be outside the team)
     async fixGroup(key) {
@@ -1562,7 +1595,7 @@ const UI = {
     async fixHTML(key) {
         const { g, D } = await this.fixGroup(key);
         if (D && D.vd && D.vd.ready) await D.vd.ready;
-        if (!g) return this.dHead('d-wrench', 4, 'Fix', 'Not open any more') + '<div class="dbody"><p class="empty">This fix has no open findings now (fixed, or risk accepted).</p></div>';
+        if (!g) { this._fixCtx = null; return this.dHead('d-wrench', 4, 'Fix', 'Not open any more') + '<div class="dbody"><p class="empty">This fix has no open findings now (fixed, or risk accepted).</p></div>'; }
         const rep = g.family ? g.newest : g, q = D.vd.qmap.get(rep.qid) || {}, can = this.canEdit;
         const list = g.items.map(x => x.d);
         this._fixCtx = { g, q, list, key };
@@ -1600,35 +1633,66 @@ const UI = {
         const cves = (q.cves || []).slice(0, 12).map(c => { const id = c.id || c; return `<a class="chip" target="_blank" rel="noopener noreferrer" href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(id)}">${esc(id)}${c.cvss ? ' · ' + esc(c.cvss) : ''}</a>`; }).join('');
         const kev = (() => { if (!q.kev || !Epss._kev) return null; for (const c of q.cves || []) { const k = Epss._kev.get(Epss._id(c)); if (k) return k; } return null; })();
         const relDate = (v) => esc(String(v || '').split(' ').slice(0, 3).join(' ') || '–');
+        const reg = (nm) => (D.regMap && D.regMap.get(nm)) || {};
+        this._fixCtx.rows = rows; this._fixCtx.reg = reg;
+        // the answer: what to install, in one line (the newest update of a family; else Automox's package; else the vendor's first sentence)
+        // the vendor's first sentence that says what to DO (install, upgrade, apply…); never "see the advisory" or a description
+        const sol1 = ((q.solution ? plain(q.solution).replace(/\s+/g, ' ').trim().split(/(?<=[.!])\s/) : []).find(x => /\b(upgrade|update to|install|apply|disable|remove|uninstall|set |configure|fixed in|migrate)\b/i.test(x) && !/advised to refer|for (further|more) (details|information)|please refer/i.test(x) && x.length < 300) || '');
+        const install = g.family ? `Install the newest update: ${g.newest.title}` : pkgAll.length ? `Install ${pkgs.join(', ')}${pkgAll.length > 3 ? ` and ${fmtNum(pkgAll.length - 3)} more package${pkgAll.length === 4 ? '' : 's'}` : ''}` : sol1 || `Apply the vendor's ${g.patchable ? 'update' : 'fix'}${(q.cves || []).length ? ' for ' + (q.cves[0].id || q.cves[0]) + ((q.cves || []).length > 1 ? ` and ${fmtNum(q.cves.length - 1)} more` : '') : ''}: the vendor's instructions are under How to fix`;
+        const nm = (arr) => new Set(arr.map(r => r.x.d.asset)).size;
+        const who = axOn ? [
+            cnt.will.length ? `<span>${ic('b-arrows-clockwise')} <strong>${fmtNum(nm(cnt.will))}</strong> Automox will patch${isFinite(nextRun) ? ' (first run ' + esc(day(nextRun)) + ')' : ''}</span>` : '',
+            cnt.later.length ? `<span>${ic('b-clock')} <strong>${fmtNum(nm(cnt.later))}</strong> Automox later</span>` : '',
+            cnt.blocked.length ? `<span>⚠ <strong>${fmtNum(nm(cnt.blocked))}</strong> Automox blocked</span>` : '',
+            cnt.manual.length ? `<span>${ic('b-hand')} <strong>${fmtNum(nm(cnt.manual))}</strong> fix by hand</span>` : '',
+            cnt.done.length ? `<span>✓ <strong>${fmtNum(nm(cnt.done))}</strong> installed, waiting for a rescan</span>` : ''].filter(Boolean).join('')
+            : `<span>${ic('b-hand')} <strong>${fmtNum(g.machines.size)}</strong> machine${g.machines.size === 1 ? '' : 's'} (Automox not connected)</span>`;
+        // by operating system: how many machines of each kind, and who fixes them
+        const byOs = new Map();
+        rows.forEach(({ x, a }) => { const f = this.osFam(reg(x.d.asset).os); if (!byOs.has(f)) byOs.set(f, { n: new Set(), will: new Set(), later: new Set(), blocked: new Set(), manual: new Set(), done: new Set() });
+            const o = byOs.get(f); o.n.add(x.d.asset); if (a && o[a.b]) o[a.b].add(x.d.asset); });
+        const osRows = [...byOs].sort((p, q2) => q2[1].n.size - p[1].n.size || p[0].localeCompare(q2[0]));
+        const osHTML = `<div class="card"><div class="pad"><h2 style="margin:0">${ic('d-cpu')} By operating system</h2><p class="tiny muted" style="margin:4px 0 0">The same fix, machine kind by machine kind: who has to act on which.</p></div>
+            <div class="scroll"><table class="tbl"><thead><tr><th>Operating system</th><th style="text-align:right">Machines</th>${axOn ? '<th>⟳ Automox will patch</th><th>⚠ Blocked</th><th>' + ic('b-hand') + ' By hand</th><th>✓ Installed</th>' : ''}</tr></thead><tbody>
+            ${osRows.map(([f, o]) => `<tr><td><strong>${esc(f)}</strong></td><td class="mono" style="text-align:right">${fmtNum(o.n.size)}</td>${axOn ? `<td class="mono">${o.will.size + o.later.size ? fmtNum(o.will.size + o.later.size) : '–'}</td><td class="mono">${o.blocked.size ? fmtNum(o.blocked.size) : '–'}</td><td class="mono">${o.manual.size ? fmtNum(o.manual.size) : '–'}</td><td class="mono">${o.done.size ? fmtNum(o.done.size) : '–'}</td>` : ''}</tr>`).join('')}
+            </tbody></table></div></div>`;
+        const T = this.fixTab, tabs = [['how', ic('b-list-checks') + ' How to fix'], ['mach', `${ic('d-cpu')} Machines (${fmtNum(g.machines.size)})`], ['bg', `${ic('b-info')} Background`]];
+        const panel = (id, html) => `<div class="dbody" data-fpanel="${id}" ${T === id ? '' : 'hidden'}>${html}</div>`;
         return this.dHead('d-wrench', 4, `How to fix · ${g.family ? fmtNum(g.members.length) + ' updates for one product' : 'QID ' + esc(g.qid)}`, esc(g.family ? g.title : plain(g.title)),
-                `<div style="margin-top:4px">${this.pBadge(g.p, g.word)} ${g.kev ? '<span class="chip hot">⚑ CISA KEV</span>' : g.exploited ? '<span class="chip hot">⚑ exploited</span>' : ''}${g.epss ? `<span class="chip">EPSS ${(g.epss * 100).toFixed(g.epss < 0.1 ? 1 : 0)}%</span>` : ''}${g.patchable ? '<span class="chip">patch available</span>' : '<span class="chip">no patch</span>'} <span class="tiny muted">${esc(P.name)} · ${this.dueTxt(g.due)}</span></div>`)
-            + `<div class="dbody">
-            <div class="card pad howto"><h2>${ic('b-list-checks')} What to do</h2><ol style="margin:0; padding-left:0; list-style:none; display:grid; gap:8px">${steps.map((t, i) => `<li><span class="step-n">${i + 1}</span>${t}</li>`).join('')}</ol>
-                <div class="row mt">${can ? `<button class="btn primary" onclick="UI.trackForm()">${ic('b-list-checks')} Track this fix</button>` : ''}<button class="btn" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button>
+                `<div style="margin-top:4px">${this.pBadge(g.p, g.word)} ${g.kev ? '<span class="chip hot">⚑ CISA KEV</span>' : g.exploited ? '<span class="chip hot">⚑ exploited</span>' : ''}${g.epss ? `<span class="chip">EPSS ${(g.epss * 100).toFixed(g.epss < 0.1 ? 1 : 0)}%</span>` : ''}${g.patchable ? '<span class="chip">patch available</span>' : '<span class="chip">no patch</span>'} <span class="tiny muted">${esc(P.name)}</span></div>`)
+            + `<div class="card pad answer mb"><div class="eyebrow">The fix</div><div class="big">${esc(install)}</div>
+                <div class="who">${who}<span>${ic('b-clock')} ${this.dueTxt(g.due)}</span></div>
+                ${kev ? `<p class="small" style="margin:10px 0 0"><span class="chip hot">⚑ CISA KEV</span> <strong>CISA's required action:</strong> ${esc(kev.action || '')}${kev.ransomware === 'Known' ? ' · <strong>used by ransomware</strong>' : ''}</p>` : ''}
+                <div class="row mt">${can ? `<button class="btn primary" onclick="UI.trackForm()">${ic('b-list-checks')} Track this fix</button>` : ''}<button class="btn" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn" onclick="UI.fixCsv()">${ic('b-download-simple')} CSV</button>
                     <a class="btn" href="${CLASSIC}?open=qid:${encodeURIComponent(rep.qid)}${Demo.ON ? '&demo' : ''}" target="_blank" rel="noopener" title="Risk acceptance (with approver, reason and expiry) is on the classic fix page">Accept risk on the classic site ${ic('b-arrow-square-out')}</a></div>
                 ${tk.length ? `<p class="small" style="margin:10px 0 0">${ic('b-list-checks')} Already tracked: ${tk.map(t => `<strong>${esc(t.id)}</strong> ${esc(t.title)} · ${esc(t.status)}${t.assignee ? ' · ' + esc(t.assignee) : ''}${t.due ? ' · due ' + esc(t.due) : ''}`).join('<br>')}</p>` : ''}
                 <div id="track-box"></div></div>
+            <div class="row mb" role="tablist" aria-label="Fix">${tabs.map(([id, l]) => `<button class="btn ${T === id ? 'primary' : ''}" role="tab" data-ftab="${id}" aria-selected="${T === id}" onclick="UI.fixTabGo('${id}')">${l}</button>`).join('')}</div>`
+            + panel('how', `
+            <div class="card pad howto"><h2>${ic('b-list-checks')} What to do</h2><ol style="margin:0; padding-left:0; list-style:none; display:grid; gap:8px">${steps.map((t, i) => `<li><span class="step-n">${i + 1}</span>${t}</li>`).join('')}</ol></div>
+            ${osHTML}
             <div class="card pad"><h2>${ic('b-info')} The vendor's fix <span class="tiny muted" style="font-weight:400">(Qualys${g.family ? ', for the newest update' : ''})</span></h2>
                 <div class="prose">${q.solution ? linkify(esc(plain(q.solution))) : '<span class="muted">Qualys gives no solution text for this one: use the public fix data below.</span>'}</div>
-                ${kev ? `<p class="small" style="margin:10px 0 0"><span class="chip hot">⚑ CISA KEV</span> <strong>CISA's required action:</strong> ${esc(kev.action || '')}${kev.ransomware === 'Known' ? ' · <strong>used by ransomware</strong>' : ''}</p>` : ''}
                 <div id="insp-rh"></div></div>
             <div class="card pad"><div class="row between"><h2 style="margin:0">${ic('d-chart-line-up')} Public fix data</h2><button class="btn sm" onclick="UI.intel(this)">${ic('b-magnifying-glass')} Look up</button></div>
                 <div id="intel-box" class="small t2" style="margin-top:8px">Fix versions and advisories from NVD, CISA KEV, FIRST EPSS, Red Hat and OSV.dev. Only the CVE numbers are sent.</div></div>
             <div class="card pad"><div class="row between"><h2 style="margin:0">${ic('d-sliders-horizontal')} AI remediation plan</h2><span class="row"><button class="btn sm" onclick="UI.ai('qid', '${esc(String(rep.qid))}')">Generate</button><button class="btn sm" title="Ask again" onclick="UI.ai('qid', '${esc(String(rep.qid))}', true)">${ic('b-arrows-clockwise')}</button></span></div>
-                <div id="ai-out" data-key="qid:${esc(String(rep.qid))}" class="small" style="margin-top:8px">${app.aiCache.get('qid:' + rep.qid) || '<span class="t2">A rollout plan across these machines: order, batching by service and OS, change risk, steps per OS, and how to verify. Uses the AI settings from the classic site (Chrome\'s on-device AI by default).</span>'}</div></div>
-            <div class="card pad"><h2>${ic('b-warning')} What it is</h2>
-                <div class="kv"><div><span>Machines</span><b>${fmtNum(g.machines.size)}</b></div><div><span>Severity</span><b>${esc(String(q.sev || '–'))}${q.cves?.[0]?.cvss ? ' · CVSS ' + esc(q.cves[0].cvss) : ''}</b></div><div><span>Patch released</span><b>${relDate(q.patchReleased)}</b></div><div><span>Oldest finding</span><b>${fmtNum(Math.max(0, ...list.map(d => d.age || 0)))} d</b></div></div>
-                ${q.threat ? `<p class="prose" style="margin:10px 0 0">${esc(plain(q.threat)).slice(0, 1600)}</p>` : ''}
-                ${cves ? `<div style="margin-top:8px">${cves}${(q.cves || []).length > 12 ? `<span class="tiny muted">+${fmtNum(q.cves.length - 12)} more</span>` : ''}</div>` : ''}
-                ${g.family ? `<h3 class="mt">The ${fmtNum(g.members.length)} updates in this family</h3><table class="tbl"><tbody>${g.members.map(m => `<tr><td style="width:1%">${this.pBadge(m.p, m.word)}</td><td class="small">${esc(m.title)}<div class="tiny muted">QID ${esc(m.qid)}${m.released ? ' · released ' + esc(new Date(m.released).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })) : ''}</div></td><td class="mono small" style="text-align:right">${fmtNum(m.machines.size)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
-            <div class="card"><div class="pad"><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(g.machines.size)})</h2><p class="tiny muted" style="margin:4px 0 0">Click a machine for everything open on it. ✎ edits it.${D.lean && rows.length > 300 ? ` The first 300 of ${fmtNum(rows.length)}, most urgent first: Machine list downloads them all.` : ''}</p></div>
+                <div id="ai-out" data-key="qid:${esc(String(rep.qid))}" class="small" style="margin-top:8px">${app.aiCache.get('qid:' + rep.qid) || '<span class="t2">A rollout plan across these machines: order, batching by service and OS, change risk, steps per OS, and how to verify. Uses the AI settings from the classic site (Chrome\'s on-device AI by default).</span>'}</div></div>`)
+            + panel('mach', `<div class="card"><div class="pad row between"><div><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(g.machines.size)})</h2><p class="tiny muted" style="margin:4px 0 0">Click a machine for everything open on it. ✎ edits it.${D.lean && rows.length > 300 ? ` The first 300 of ${fmtNum(rows.length)}, most urgent first: Machine list and CSV download them all.` : ''}</p></div>
+                <span class="row"><button class="btn sm" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn sm" onclick="UI.fixCsv()">${ic('b-download-simple')} CSV</button></span></div>
                 <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Priority</th><th>Automox</th><th class="hide-sm">Found</th></tr></thead><tbody>
-                ${(D.lean ? rows.slice(0, 300) : rows).map(({ x, a }) => { const r = D.regMap.get(x.d.asset) || {}, nn = AssetNotes.forFinding(x.d.asset, x.d.qid).length;
+                ${(D.lean ? rows.slice(0, 300) : rows).map(({ x, a }) => { const r = reg(x.d.asset), nn = AssetNotes.forFinding(x.d.asset, x.d.qid).length;
                     const st = !a ? '<span class="muted">–</span>' : `<strong>${{ will: '⟳ will install', later: `${ic('b-clock')} later`, blocked: '⚠ blocked', manual: ic('b-hand') + ' by hand', done: '✓ installed' }[a.b] || esc(a.b)}</strong>${a.when ? ' · ' + esc(day(a.when)) : ''}<div class="tiny muted">${esc(a.why || '')}${a.pkgs.length ? ' · ' + esc(a.pkgs.slice(0, 2).join(', ')) : ''}</div>`;
                     return `<tr class="click" data-n="${esc(x.d.asset)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(r.originalName || x.d.asset)}</span>${this.pen(x.d.asset)}${nn ? ` <span class="chip" title="Comments on this finding">${ic('b-chat-circle-text')} ${nn}</span>` : ''}<div class="tiny muted">${esc(r.owner || 'Unknown')} · ${esc(r.service || 'Unclassified')} · ${esc(String(r.os || '').slice(0, 40))}${x.n > 1 ? ` · ${fmtNum(x.n)} findings` + (g.family ? ' (QID ' + esc(x.qids.join(', ')) + ')' : '') : g.family ? ' · QID ' + esc(x.d.qid) : ''}</div></td>
                         <td>${this.pBadge(x.e.p, x.e.word)}<div class="tiny">${this.dueTxt(x.e.due)}</div></td><td class="small">${st}</td><td class="hide-sm small nowrap">${esc(String(x.d.first || '').slice(0, 10))}<div class="tiny muted">${fmtNum(x.d.age || 0)} d</div></td></tr>`; }).join('')}
-                </tbody></table></div></div>
-            </div>`;
+                </tbody></table></div></div>`)
+            + panel('bg', `<div class="card pad"><h2>${ic('b-warning')} What it is</h2>
+                <div class="kv"><div><span>Machines</span><b>${fmtNum(g.machines.size)}</b></div><div><span>Severity</span><b>${esc(String(q.sev || '–'))}${q.cves?.[0]?.cvss ? ' · CVSS ' + esc(q.cves[0].cvss) : ''}</b></div><div><span>Patch released</span><b>${relDate(q.patchReleased)}</b></div><div><span>Oldest finding</span><b>${fmtNum(Math.max(0, ...list.map(d => d.age || 0)))} d</b></div></div>
+                <p class="small t2" style="margin:10px 0 0">Why this priority: ${esc((g.why || []).join(' · ') || '–')}</p>
+                ${q.threat ? `<p class="prose" style="margin:10px 0 0">${esc(plain(q.threat)).slice(0, 1600)}</p>` : ''}
+                ${q.impact ? `<p class="prose small t2" style="margin:10px 0 0"><strong>Impact:</strong> ${esc(plain(q.impact)).slice(0, 800)}</p>` : ''}
+                ${cves ? `<div style="margin-top:8px">${cves}${(q.cves || []).length > 12 ? `<span class="tiny muted">+${fmtNum(q.cves.length - 12)} more</span>` : ''}</div>` : ''}</div>
+                ${g.family ? `<div class="card pad"><h2>The ${fmtNum(g.members.length)} updates in this family</h2><table class="tbl"><tbody>${g.members.map(m => `<tr><td style="width:1%">${this.pBadge(m.p, m.word)}</td><td class="small">${esc(m.title)}<div class="tiny muted">QID ${esc(m.qid)}${m.released ? ' · released ' + esc(new Date(m.released).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })) : ''}</div></td><td class="mono small" style="text-align:right">${fmtNum(m.machines.size)}</td></tr>`).join('')}</tbody></table></div>` : ''}`);
     },
     // ---- public fix data (NVD, CISA KEV, EPSS, Red Hat, OSV): the classic lookup, laid out for this panel
     async intel(btn) {
@@ -1712,7 +1776,7 @@ const UI = {
         if ($('tk-perteam').checked) { const by = new Map(); picked.forEach(n => { const o = ownerOf(n); if (!by.has(o)) by.set(o, []); by.get(o).push(n); }); tasks = [...by].map(([team, l]) => ({ ...base, team, assets: asA(l) })); }
         else tasks = [{ ...base, team: ownerOf(picked[0]), assets: asA(picked) }];
         btn.disabled = true;
-        try { const made = await RemediationService.create(tasks); StorageService.toast(`Created ${made.map(t => t.id).join(', ')}`); this.stale = true; if (this.dstack.length && !document.getElementById('drawer').classList.contains('hidden')) await this.paintDrawer(); this.render(); }
+        try { const made = await RemediationService.create(tasks); StorageService.toast(`Created ${made.map(t => t.id).join(', ')}`); this.stale = true; this.render(); }
         catch (e) { err(e.message); btn.disabled = false; }
     },
 
@@ -1763,7 +1827,7 @@ const UI = {
     async addNote(name, btn) {
         const t = document.getElementById('note-text'); if (!t || !t.value.trim()) return;
         btn.disabled = true;
-        try { await AssetNotes.add(name, '', t.value); StorageService.toast('Comment added'); await this.paintDrawer(); }
+        try { await AssetNotes.add(name, '', t.value); StorageService.toast('Comment added'); await this.render(); }
         catch (e) { StorageService.toast(e.message); btn.disabled = false; }
     },
 

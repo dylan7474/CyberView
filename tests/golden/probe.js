@@ -149,16 +149,29 @@
         const key = w.rows[0] && w.rows[0].key;
         if (key) {
             await UI.openFix(key);
-            const ft = document.getElementById('drawer-panel').innerText;
-            out.fix = /Could not show/.test(ft) ? 'error: ' + ft.slice(0, 200) : /What to do/.test(ft) ? 'ok' : 'no steps';
+            const ft = document.getElementById('page').innerText;
+            // v4.52: a full page (not a pop-out): the answer on top, three tabs, What to do on the first; CSV = every machine
+            const fp = document.querySelector('#page .fullpage'), tabsN = document.querySelectorAll('#page [data-ftab]').length, ans = document.querySelector('#page .answer .big');
+            const fixBad = [];
+            if (!fp) fixBad.push('not a full page'); if (tabsN !== 3) fixBad.push(tabsN + ' tabs'); if (!ans || !ans.textContent.trim()) fixBad.push('no answer');
+            if (!location.hash.startsWith('#fix/')) fixBad.push('hash ' + location.hash);
+            if (!document.getElementById('drawer').classList.contains('hidden')) fixBad.push('pop-out open');
+            { const got = []; const dl = UI.download; UI.download = (name, text) => got.push(text); try { UI.fixCsv(); } finally { UI.download = dl; }
+              const n = got[0] ? got[0].replace(/^\ufeff/, '').trim().split(/\r?\n/).length - 1 : -1;
+              if (n !== UI._fixCtx.rows.length || new Set(UI._fixCtx.rows.map(r => r.x.d.asset)).size !== w.rows[0].machines.size) fixBad.push(`CSV ${n} of ${UI._fixCtx.rows.length}`); }
+            UI.fixTabGo('mach'); if (document.querySelectorAll('#page [data-fpanel="mach"] tbody .pen').length !== Math.min(UI._fixCtx.rows.length, 300) && UI.canEdit) fixBad.push('✎ missing on Machines tab'); UI.fixTabGo('how');
+            out.fix = /Could not show/.test(ft) ? 'error: ' + ft.slice(0, 200) : fixBad.length ? fixBad.join(', ') : /What to do/.test(ft) ? 'ok' : 'no steps';
             out.fixAutomox = /Automox will install|Unblock Automox|Fix by hand|Already installed/.test(ft) ? 'automox steps' : 'no automox steps';
             // exports must be the full set, never just what the panel shows: the Machine list = every machine of the fix
             out.machineList = UI._fixCtx.g.machines.size === w.rows[0].machines.size ? 'all ' + w.rows[0].machines.size : `${UI._fixCtx.g.machines.size} of ${w.rows[0].machines.size}`;
             const m = (UI._fixCtx && UI._fixCtx.g && [...UI._fixCtx.g.machines][0]) || '';
-            await UI.openMachine(m, true);
-            const mt = document.getElementById('drawer-panel').innerText;
-            out.machine = /Could not show/.test(mt) ? 'error: ' + mt.slice(0, 200) : /Open findings \(\d+\)/.test(mt) ? 'ok' : 'no findings';
-            UI.closeDrawer();
+            await UI.openMachine(m);
+            const mt = document.getElementById('page').innerText;
+            out.machine = /Could not show/.test(mt) ? 'error: ' + mt.slice(0, 200) : !location.hash.startsWith('#machine/') ? 'not a page: ' + location.hash : /Open findings \(\d+\)/.test(mt) ? 'ok' : 'no findings';
+            // ← Back goes to the fix, then to the Work list
+            UI.back(); await new Promise(r => setTimeout(r, 600)); await UI.render();
+            if (UI.view !== 'fix') out.machine += ', Back went to ' + UI.view;
+            UI.go('work'); await new Promise(r => setTimeout(r, 300));
         }
         // v4.48: the CVEs page from the server, and the rule for every list of machines: a ✎ on each row, and exports of all of them
         const got = []; const dl = UI.download; UI.download = (name, text) => got.push({ name, text });

@@ -440,6 +440,12 @@ p0 = r["doc"]["pins"][0] if st == 200 else {}
 check("watch: watched again, the same pin with its history", st == 200 and len(r["doc"]["pins"]) == 1 and not p0.get("closedAt") and p0.get("note") == "sprint 13", r)
 check("watch: reopening one never watched says so", ed.call("POST", "/api/cvewatch/reopen", {"cve": "CVE-2020-0001"})[0] == 404)
 
+# v4.53 Microsoft Security Update Guide: anyone signed in may ask; the test stack points it at nothing, so the answer says
+# which CVEs could not be fetched (never an error page), and nothing that is not a CVE number is sent
+st, r = vw.call("GET", "/api/msrc?ids=CVE-2024-38063,not-a-cve&os=Windows%20Server%202019%20Standard&os=Red%20Hat%209")
+check("msrc: a viewer may ask; Microsoft unreachable gives a clear answer, not an error page", st == 200 and r["errors"] == ["CVE-2024-38063"] and r["byOs"] == {} and list(r["docs"]) == ["CVE-2024-38063"], (st, r))
+check("msrc: no CVE number, nothing asked", vw.call("GET", "/api/msrc?ids=")[1] == {"docs": {}, "byOs": {}, "errors": []})
+
 # logout ends the session
 check("logout", admin.call("POST", "/api/logout")[0] == 200 and admin.call("GET", "/api/state")[0] == 401)
 print("\n%d failed" % len(fails) if fails else "\nall passed")

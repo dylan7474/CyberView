@@ -337,7 +337,7 @@ async def server(url, update, user, password):
         print(f"  {'PASS' if setup_ok else 'FAIL'} the Work list is the front page; Setup (Data, Machines, Priority model) is in the bar for administrators and a viewer cannot open it ({L.get('setup')})")
         ok &= setup_ok
         cve_ok = L.get("cvePage") == "ok" and L.get("cvePens") in ("every row", "viewer") and str(L.get("cveExport")).startswith("all") and L.get("machExports") == "ok"
-        print(f"  {'PASS' if cve_ok else 'FAIL'} the CVEs page from the server ({L.get('cvePage')}; ✎ on {L.get('cvePens')}; Machine list and CSV {L.get('cveExport')}) and every Machines list exports whole with ✎ on each row, and bulk edit changes exactly the ticked machines ({L.get('machExports')})")
+        print(f"  {'PASS' if cve_ok else 'FAIL'} the CVEs page from the server ({L.get('cvePage')}; ✎ on {L.get('cvePens')}; Machine list and CSV {L.get('cveExport')}) and every Machines list exports whole with ✎ on each row, bulk edit changes exactly the ticked machines, Waiting for review approves and rejects the ticked ones, and the column filters (list, counts, chip, CSV) work ({L.get('machExports')})")
         ok &= bool(lean_ok and views_ok and same_t and panels and csv_ok and cve_ok)
         # v4.44 stage 3: the server's rules against the browser's, finding by finding, for every team
         await b.goto(url.rstrip("/") + "/classic/", 2)

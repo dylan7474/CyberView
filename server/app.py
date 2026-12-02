@@ -28,13 +28,14 @@ import cvewatch
 import eol
 import epss
 import redhat
+import msrc
 import qualys
 import kev
 import relational
 import rules
 import work
 
-VERSION = "4.52.0"
+VERSION = "4.54.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -170,7 +171,7 @@ def migrate(wait_seconds=90):
     while True:
         try:
             with conn_ctx() as c, c.cursor() as cur:
-                for stmt in SCHEMA + [automox.SCHEMA, qualys.SCHEMA, eol.SCHEMA, redhat.SCHEMA, epss.SCHEMA, kev.SCHEMA]:
+                for stmt in SCHEMA + [automox.SCHEMA, qualys.SCHEMA, eol.SCHEMA, redhat.SCHEMA, msrc.SCHEMA, epss.SCHEMA, kev.SCHEMA]:
                     cur.execute(stmt)
             return
         except pymysql.err.OperationalError:
@@ -236,6 +237,7 @@ def _startup():
     qualys.init(conn_ctx, audit)
     eol.init(conn_ctx, audit)
     redhat.init(conn_ctx, audit)
+    msrc.init(conn_ctx)
     epss.init(conn_ctx, audit)
     kev.init(conn_ctx, audit)
     threading.Thread(target=q_warm_loop, daemon=True).start()     # v4.46: the saved model's lists ready before anyone asks
@@ -1955,6 +1957,14 @@ def redhat_sync(request: Request):
 async def redhat_cves(ids: str = ""):
     """v4.22 Red Hat Security Data for up to 20 CVEs (cached a day on the server; only CVE numbers leave it)."""
     return await run_in_threadpool(redhat.get, ids.split(","))
+
+
+@app.get("/api/msrc")
+async def msrc_plan(request: Request, ids: str = ""):
+    """v4.53 Microsoft Security Update Guide for up to 20 CVEs, and the update for each OS given (repeat os=): KB, build,
+    restart. Cached a day on the server; only CVE numbers leave it (the OS names stay here, they are only matched)."""
+    oses = request.query_params.getlist("os")[:200]
+    return await run_in_threadpool(msrc.plan, ids.split(","), oses)
 
 
 @app.get("/api/eol/data")

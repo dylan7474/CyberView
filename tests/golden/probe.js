@@ -203,6 +203,25 @@
             UI.mach.tab = 'queue'; await UI.render();
             const Q = UI._qList; got.length = 0; UI.queueExport();
             if (Q && Q.list.length && (got.length !== 1 || lines(got[0].text) - 1 !== Q.list.length)) bad.push(`queue CSV ${got[0] && lines(got[0].text) - 1} of ${Q.list.length}`);
+            // v4.54 a filter on every column (as the classic site): the list, the counts in the ▾ menu, the exports and tick-all follow it
+            {
+                UI.view = 'machines'; UI.mach.tab = 'ours'; UI.mach.quick = 'all'; UI.mach.q = ''; UI.mfClear('ours'); await UI.render();
+                const all = UI._machList.list.length, notSet = UI._machList.list.filter(r => !StatusEngine.tierOf(r)).length;
+                const fb = [...document.querySelectorAll('#page thead .fbtn')].map(b => b.getAttribute('aria-label'));
+                const tierBtn = [...document.querySelectorAll('#page thead .fbtn')].find(b => /Tier/.test(b.getAttribute('aria-label')));
+                tierBtn.click(); await new Promise(r => setTimeout(r, 100));
+                const menu = [...document.querySelectorAll('#mfpop .vals label')].map(l => [l.dataset.v, +l.querySelector('.n').textContent.replace(/,/g, '')]);
+                const menuOk = menu.reduce((n, [, c]) => n + c, 0) === all && new Set(menu.map(m => m[0])).size === menu.length;
+                document.querySelectorAll('#mfpop .vals input').forEach(c => { c.checked = c.closest('label').dataset.v === '? not set'; });
+                document.getElementById('mf-apply').click(); await new Promise(r => setTimeout(r, 400));
+                const L = UI._machList.list, chip = /Tier: \? not set/.test(document.getElementById('page').innerText), marked = !!document.querySelector('#page thead .fbtn.on');
+                got.length = 0; UI.machExport('csv');
+                const csvN = lines(got[0].text) - 1;
+                UI.mfClear('ours'); await UI.render();
+                const back = UI._machList.list.length;
+                if (fb.length < 8 || !menuOk || L.length !== notSet || L.some(r => StatusEngine.tierOf(r)) || !chip || !marked || csvN !== notSet || back !== all)
+                    bad.push(`filters: ${fb.length} columns, menu ${menuOk ? 'ok' : JSON.stringify(menu).slice(0, 120)}, tier not set ${L.length} of ${notSet}, chip ${chip}, marked ${marked}, CSV ${csvN}, cleared ${back} of ${all}`);
+            }
             // v4.51 bulk edit: tick all in Tier not set (the whole tab, not only the 150 shown), set tier and exposure; exactly
             // those machines change, nothing else does (the save is caught here, so the test data stays as it was)
             if (UI.canEdit) {
@@ -220,6 +239,29 @@
                     const wrong = saved ? saved[1].filter(r => S.has(r.normalizedName) ? !(StatusEngine.tierCode(r) === '1A' && r.exposure === 'Internal') : JSON.stringify(r) !== JSON.stringify(B.get(r.normalizedName))).length : -1;
                     if (!L.length || !bar || ticked !== L.length || !saved || saved[0] !== StorageService.KEYS.ASSET_REGISTER || wrong || UI.mach.sel.size) bad.push(`bulk: ${L.length} in tab, bar ${bar}, ticked ${ticked}, saved ${!!saved}, wrong ${wrong}, left ticked ${UI.mach.sel.size}`);
                 } finally { StorageService.save = sv; window.confirm = cf; }
+            }
+            // v4.53 Waiting for review in bulk: tick all (three made-up machines if the fixture has none), approve with a team,
+            // tier and exposure; and reject ticked. The save is caught here, so nothing changes.
+            if (UI.canEdit) {
+                const g0 = UI.gaps, rb = ReviewQueueService.resolveBulk, gq = ReviewQueueService.getQueue, cf = window.confirm; let got = [];
+                const fake = [1, 2, 3].map(i => ({ id: 'golden-q' + i, normalizedName: 'golden-q' + i, originalName: 'GOLDEN-Q' + i, suggestedOwner: 'Unknown', detectedService: 'Web', status: 'PENDING' }));
+                const real = (g0.call(UI).queue || []).length;
+                if (!real) { UI.gaps = function () { return { ...g0.call(UI), queue: fake }; }; ReviewQueueService.getQueue = () => fake; }
+                ReviewQueueService.resolveBulk = (res, st) => { got.push([res, st]); }; window.confirm = () => true;
+                try {
+                    UI.view = 'machines'; UI.mach.tab = 'queue'; UI.mach.q = ''; UI.mach.seen = 'ALL'; UI.mach.qsel.clear(); await UI.render();
+                    const hint = /Tick machines to change several at once/.test(document.getElementById('page').innerText);
+                    const all = document.querySelector('#page thead input[type=checkbox]'); all.checked = true; all.dispatchEvent(new Event('change')); await new Promise(r => setTimeout(r, 300));
+                    const n = UI._qShown.length, ticked = UI.mach.qsel.size, team = OrgSettings.teams()[0];
+                    document.getElementById('nq-team').value = team; document.getElementById('nq-tier').value = '1A'; document.getElementById('nq-exp').value = 'Internal';
+                    UI.qApproveTicked(); await new Promise(r => setTimeout(r, 300));
+                    const [res, st] = got[0] || [[], ''];
+                    const okA = st === 'APPROVED' && res.length === n && res.every(x => x.finalOwner === team && x.finalTier === '1A' && x.finalExposure === 'Internal') && !UI.mach.qsel.size;
+                    UI.mach.qsel.add(UI._qShown[0]); await UI.render(); got = [];
+                    document.querySelector('#page [onclick^="UI.qReject([...UI.mach.qsel])"]').click(); await new Promise(r => setTimeout(r, 300));
+                    const okR = got[0] && got[0][1] === 'REJECTED' && got[0][0].length === 1;
+                    if (!hint || !n || ticked !== n || !okA || !okR) bad.push(`review bulk: hint ${hint}, ${n} shown, ticked ${ticked}, approve ${okA}, reject ${!!okR}`);
+                } finally { UI.gaps = g0; ReviewQueueService.resolveBulk = rb; ReviewQueueService.getQueue = gq; window.confirm = cf; UI.mach.qsel.clear(); }
             }
             out.machExports = bad.length ? bad.join('; ') : 'ok';
             UI.mach.tab = 'queue'; UI.view = 'work';

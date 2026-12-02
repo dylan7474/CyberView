@@ -237,6 +237,16 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .fullpage .dhead { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; display: flex; gap: 12px; align-items: flex-start; margin-bottom: 14px; }
 .fullpage .dbody { display: grid; gap: 14px; }
 .fullpage [data-fpanel][hidden] { display: none; }
+/* v4.54: a filter on every column (as the classic site) */
+.fbtn { border: 1px solid transparent; background: none; color: var(--text2); border-radius: 6px; padding: 0 4px; margin-left: 2px; cursor: pointer; font: inherit; font-size: 11px; }
+.fbtn:hover { border-color: var(--line); background: var(--surface); }
+.fbtn.on { border-color: var(--accent); color: var(--accent); background: var(--surface); font-weight: 800; }
+.mfpop { position: absolute; z-index: 60; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.22); padding: 12px; width: 300px; text-transform: none; letter-spacing: normal; font-weight: 400; color: var(--text); }
+.mfpop .vals { max-height: 300px; overflow-y: auto; display: grid; gap: 2px; margin: 8px 0; }
+.mfpop .vals label { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 2px 4px; border-radius: 6px; cursor: pointer; }
+.mfpop .vals label:hover { background: var(--subtle); }
+.mfpop .vals .n { margin-left: auto; color: var(--text2); font-family: ui-monospace, monospace; font-size: 12px; }
+.fchips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 16px 10px; }
 .fullpage h2 .icn { color: var(--c, var(--accent)); }
 .answer { border: 2px solid var(--accent); }
 .answer .big { font-size: 19px; font-weight: 750; line-height: 1.35; margin: 4px 0 10px; }
@@ -355,7 +365,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.52.0"></script>
+<script src="app.js?v=4.54.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -545,7 +555,7 @@ class PriorityModel {
 const UI = {
     view: 'work', arg: '', _hist: [], _skipHash: null, fixTab: 'how', team: 'ALL', M: null, saved: null, data: null, stale: false, seq: 0,
     work: { p: 'ALL', kev: false, overdue: false, q: '', shown: 40, open: new Set(), fam: true },
-    mach: { tab: 'queue', q: '', seen: 'ALL', sel: new Set() },
+    mach: { tab: 'needs', quick: 'all', q: '', seen: 'ALL', sel: new Set(), qsel: new Set(), f: null, shown: 150 },
     get canEdit() { const me = StorageService.me; return !(me && me.role === 'viewer'); },
 
     // ---------- start
@@ -563,7 +573,7 @@ const UI = {
         const me = StorageService.me;
         document.getElementById('who').textContent = StorageService.mode === 'server' ? (me ? `${me.user} · ${me.role}` : '') : 'Stored in this browser';
         window.addEventListener('hashchange', () => this.fromHash());
-        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ['fix', 'machine'].includes(this.view) && document.getElementById('modal-edit-asset').classList.contains('hidden') && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '')) this.back(); });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.getElementById('mfpop')) { this.mfClose(); return; } if (e.key === 'Escape' && ['fix', 'machine'].includes(this.view) && document.getElementById('modal-edit-asset').classList.contains('hidden') && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '')) this.back(); });
         this.fromHash();
     },
     paintFoot() {
@@ -765,7 +775,7 @@ const UI = {
             if (seq !== this.seq) return;
             el.innerHTML = (this.SETUP.includes(this.view) ? this.setupTabs() : '') + html;
             if (this.view === 'model') this.paintModel();
-            if (this.view === 'fix' && this._fixCtx) { const { q, list } = this._fixCtx; app.inspRedHat(q, list).catch(() => { }); }
+            if (this.view === 'fix' && this._fixCtx) { const { q, list } = this._fixCtx; app.inspRedHat(q, list).catch(() => { }); this.msrcFill().catch(e => console.warn('[msrc]', e)); }
             this.paintFoot();
             this.bindCharts(el);
             if (this.view === 'work' || this.SETUP.includes(this.view)) this.paintSteps();      // badges follow the newest numbers
@@ -848,35 +858,125 @@ const UI = {
             st,
         };
     },
+    // v4.54: two jobs. Needs a team (every team's: new from Qualys, and register machines with no team) and Our machines (the
+    // team picker's), each with a filter on every column as on the classic site; exports, tick-all and bulk edit use exactly
+    // what the filters leave.
     async vMachines() {
-        const G = this.gaps(), T = this.team, tab = this.mach.tab;
-        const tabs = [['queue', 'Waiting for review', G.queue, 'New from Qualys: confirm a team, or reject the junk. Seen by says which sources still see each machine.'], ['noteam', 'No team', G.noteam, 'Every team: a machine without a team is on nobody\'s list'], ['notier', 'Tier not set', G.notier, 'Counts as Tier 2 until someone sets it'],
-            ['noexp', 'Exposure unknown', G.noexp, 'Internet facing, DMZ or internal changes the priority'], ['unseen', 'Not seen lately', G.unseen, 'An expected source has not seen it: retired, or an agent problem'], ['all', 'Find any machine', null, '']];
-        const cur = tabs.find(t => t[0] === tab) || tabs[0];
-        const tabsHTML = `<div class="row mb" role="tablist">${tabs.map(([id, l, arr]) => `<button class="btn ${id === cur[0] ? 'primary' : ''}" role="tab" aria-selected="${id === cur[0]}" onclick="UI.mach.tab='${id}'; UI.render()">${l}${arr ? ` <span class="mono">${fmtNum(arr.length)}</span>` : ''}</button>`).join('')}</div>`;
-        const headHTML = this.head(2, 'Machines', 'Are the machines right?', `The work list is only as good as the register: each machine needs a team, a tier and an exposure. Put them right here with ✎ (the same edit as the classic site). ${T === 'ALL' ? '' : 'Showing ' + esc(T) + '\'s machines (and every machine without a team).'}`);
-        if (cur[0] === 'queue') return headHTML + tabsHTML + this.queueCard(G.queue, cur[3]);
-        let list = cur[2];
-        if (tab === 'all') list = StorageService.live().filter(r => T === 'ALL' || r.owner === T);
-        const q = this.mach.q.trim().toLowerCase();
-        if (q) list = list.filter(r => [r.normalizedName, r.originalName, r.service, r.os, r.owner].some(v => String(v || '').toLowerCase().includes(q)));
-        const shown = list.slice(0, 150);
+        const G = this.gaps(), T = this.team, M = this.mach;
+        if (['queue', 'noteam'].includes(M.tab)) M.tab = 'needs';                                      // old links and the Work list strip
+        if (['notier', 'noexp', 'unseen', 'all', 'retired'].includes(M.tab)) { M.quick = M.tab; M.tab = 'ours'; }
+        if (Demo.api() && !AutomoxService.data && !this._axAsk) { this._axAsk = true; AutomoxService.ensure().then(() => { if (this.view === 'machines') this.render(); }).catch(() => { }); }
+        const mine = StorageService.live().filter(r => T === 'ALL' || r.owner === T);
+        const retired = StorageService.peek(StorageService.KEYS.ASSET_REGISTER).filter(r => r.status === 'Retired' && (T === 'ALL' || r.owner === T));
+        const teamTxt = T === 'ALL' ? 'All teams\' machines' : T + '\'s machines';
+        const tabs = [['needs', `Needs a team`, G.queue.length + G.noteam.length, 'every team'], ['ours', teamTxt, mine.length, 'follows the team picker']];
+        const tabsHTML = `<div class="row mb" role="tablist">${tabs.map(([id, l, n, sub]) => `<button class="btn ${M.tab === id ? 'primary' : ''}" role="tab" aria-selected="${M.tab === id}" onclick="UI.mach.tab='${id}'; UI.mach.shown=150; UI.render()">${esc(l)} <span class="mono">${fmtNum(n)}</span> <span class="tiny" style="opacity:.75">${sub}</span></button>`).join('')}</div>`;
+        const head = this.head(2, 'Machines', 'Are the machines right?', `The work list is only as good as the register: each machine needs a team, a tier and an exposure. <strong>Needs a team</strong> is every team's (no one else will see them); <strong>${esc(teamTxt)}</strong> follows the team picker. Every column has a ▾ filter, as on the classic site; tick machines to change several at once; ✎ edits one.`);
+        if (M.tab === 'needs') {
+            return head + tabsHTML + this.queueCard(G.queue, 'New from Qualys, waiting for review: confirm a team, or reject the junk. Seen by says which sources still see each machine.')
+                + `<h2 class="mt" style="margin-bottom:8px">${ic('d-cpu')} In the register without a team <span class="mono t2">${fmtNum(G.noteam.length)}</span></h2>`
+                + this.machTable(G.noteam, 'needs', 'noteam', 'No team', 'In the register but on nobody\'s list: give each a team (tick several and set Team).', G);
+        }
+        const Q = [['all', 'All', mine], ['notier', 'Tier not set', G.notier], ['noexp', 'Exposure unknown', G.noexp], ['unseen', 'Not seen lately', G.unseen], ['retired', 'Retired', retired]];
+        const cur = Q.find(x => x[0] === M.quick) || Q[0];
+        const help = { all: 'Every machine' + (T === 'ALL' ? '' : ' of ' + esc(T)) + ' in the register.', notier: 'Counts as Tier 2 until someone sets it.', noexp: 'Internet facing, DMZ or internal changes the priority.', unseen: 'An expected source has not seen it lately: retired, or an agent problem.', retired: 'Retired machines: set Status back to Approved to bring one back.' }[cur[0]];
+        const quick = `<div class="seg mb" role="group" aria-label="Quick view">${Q.map(([id, l, arr]) => `<button aria-pressed="${cur[0] === id}" onclick="UI.mach.quick='${id}'; UI.mach.shown=150; UI.render()">${esc(l)} <span class="mono">${fmtNum(arr.length)}</span></button>`).join('')}</div>`;
+        return head + tabsHTML + quick + this.machTable(cur[2], 'ours', cur[0], cur[1], help, G);
+    },
+    // the columns of a machine list: [key, label, value for the filter, cell]
+    MCOLS: ['machine', 'team', 'service', 'tier', 'exposure', 'environment', 'os', 'automox', 'seen'],
+    mcol(key, r, G) {
+        const t = StatusEngine.time(r.lastSeen), d = t ? (Date.now() - t) / 864e5 : null;
+        switch (key) {
+            case 'machine': return r.originalName || r.normalizedName;
+            case 'team': return !r.owner || r.owner === 'Unknown' || r.owner === 'Unrecognised' ? '? none' : r.owner;
+            case 'service': return r.service || 'Unclassified';
+            case 'tier': return StatusEngine.tierOf(r) ? 'Tier ' + StatusEngine.tierCode(r) : '? not set';
+            case 'exposure': return !r.exposure || r.exposure === 'Unknown' ? '? unknown' : r.exposure;
+            case 'environment': return r.environment || '–';
+            case 'os': return this.osFam(r.os);
+            case 'automox': return r.patchNA ? 'Cannot take an agent' : !Demo.api() ? 'Not connected' : !AutomoxService.data ? 'Loading…' : AutomoxService.devFor(r.normalizedName) ? 'Agent' : 'No agent';
+            case 'seen': return d === null ? 'Never' : d <= 7 ? 'In the last 7 days' : d <= 30 ? '8–30 days ago' : d <= 90 ? '31–90 days ago' : 'Over 90 days ago';
+        }
+        return '';
+    },
+    MLABEL: { machine: 'Machine', team: 'Team', service: 'Service', tier: 'Tier', exposure: 'Exposure', environment: 'Environment', os: 'OS', automox: 'Automox', seen: 'Last seen' },
+    MORDER: { seen: ['In the last 7 days', '8–30 days ago', '31–90 days ago', 'Over 90 days ago', 'Never'] },
+    mfAll() {
+        if (!this.mach.f) { let o = {}; try { o = JSON.parse(localStorage.getItem('cyberview.new.mfilter') || '{}') || {}; } catch (e) { } this.mach.f = { needs: o.needs || {}, ours: o.ours || {} }; }
+        return this.mach.f;
+    },
+    mfSet(tab, key, f) {
+        const A = this.mfAll(); if (f) A[tab][key] = f; else delete A[tab][key];
+        try { localStorage.setItem('cyberview.new.mfilter', JSON.stringify(A)); } catch (e) { }
+        this.mach.shown = 150; this.mfClose(); this.render();
+    },
+    mfPass(f, key, r, G) {
+        if (f.q !== undefined) { const v = this.mcol(key, r, G).toLowerCase(), q = f.q.toLowerCase(); return v.includes(q) || (key === 'machine' && String(r.normalizedName).includes(q)) || (key === 'os' && String(r.os || '').toLowerCase().includes(q)); }
+        return f.vals.includes(this.mcol(key, r, G));
+    },
+    mfApply(list, tab, G, except = null) {
+        const F = this.mfAll()[tab]; const ks = Object.keys(F).filter(k => k !== except && this.MCOLS.includes(k));
+        return ks.length ? list.filter(r => ks.every(k => this.mfPass(F[k], k, r, G))) : list;
+    },
+    machTable(base, tab, quick, label, help, G) {
+        const M = this.mach, T = this.team, q = M.q.trim().toLowerCase(), F = this.mfAll()[tab];
+        let pre = base;
+        if (q) pre = pre.filter(r => [r.normalizedName, r.originalName, r.service, r.os, r.owner, r.ipv4Address].some(v => String(v || '').toLowerCase().includes(q)));
+        const list = this.mfApply(pre, tab, G);
         const why = (r) => { const x = G.st.list.get(r.normalizedName); return x ? x.miss.map(id => (G.st.srcs.find(s => s.id === id) || {}).label || id).join(', ') : ''; };
-        this._machList = { list, tab, why, label: cur[1] };
-        const sel = this.mach.sel || (this.mach.sel = new Set());
-        return this.head(2, 'Machines', 'Are the machines right?', `The work list is only as good as the register: each machine needs a team, a tier and an exposure. Put them right here with ✎ (the same edit as the classic site). ${T === 'ALL' ? '' : 'Showing ' + esc(T) + '\'s machines (and every machine without a team).'}`)
-            + tabsHTML + `
-            <div class="card"><div class="pad row between"><span class="t2 small">${esc(cur[3])}</span>
-                <span class="row"><button class="btn sm" onclick="UI.machExport('list')" ${list.length ? '' : 'disabled'} title="All ${fmtNum(list.length)} machines in this tab${q ? ' that match the search' : ''}, one name per line (not only the ${fmtNum(Math.min(list.length, 150))} shown)">${ic('b-download-simple')} Machine list</button><button class="btn sm" onclick="UI.machExport('csv')" ${list.length ? '' : 'disabled'} title="All ${fmtNum(list.length)}, with team, service, tier, exposure, OS and last seen">${ic('b-download-simple')} CSV</button>
-                <input class="in" type="search" placeholder="Search name, service, OS…" value="${esc(this.mach.q)}" oninput="UI.mach.q=this.value; clearTimeout(UI._mt); UI._mt=setTimeout(()=>UI.render(), 250)" aria-label="Search machines"></span></div>
-            ${this.canEdit ? this.bulkBar(list) : ''}
-            <div class="scroll"><table class="tbl"><thead><tr>${this.canEdit ? `<th style="width:1%"><input type="checkbox" ${list.length && list.every(r => sel.has(r.normalizedName)) ? 'checked' : ''} ${list.length ? '' : 'disabled'} onchange="UI.bulkAll(this.checked)" title="Tick all ${fmtNum(list.length)} machines in this tab${q ? ' that match the search' : ''}, not only the ones shown" aria-label="Tick all ${fmtNum(list.length)} machines"></th>` : ''}<th>Machine</th><th>Team</th><th>Service</th><th>Tier</th><th>Exposure</th><th class="hide-sm">OS</th><th>Last seen</th></tr></thead><tbody>
-            ${shown.map(r => `<tr>${this.canEdit ? `<td><input type="checkbox" data-n="${esc(r.normalizedName)}" ${sel.has(r.normalizedName) ? 'checked' : ''} onchange="UI.bulkPick(this.dataset.n, this.checked)" aria-label="Tick ${esc(r.originalName || r.normalizedName)}"></td>` : ''}<td><span class="machine">${esc(r.originalName || r.normalizedName)}</span>${this.pen(r.normalizedName)}${tab === 'unseen' ? `<div class="tiny muted">missing from: ${esc(why(r))}</div>` : ''}</td>
-                <td>${!r.owner || r.owner === 'Unknown' || r.owner === 'Unrecognised' ? '<span class="st warn">? none</span>' : esc(r.owner)}</td><td>${esc(r.service || 'Unclassified')}</td>
-                <td>${StatusEngine.tierOf(r) ? 'Tier ' + StatusEngine.tierCode(r) : '<span class="st warn">? not set</span>'}</td>
-                <td>${!r.exposure || r.exposure === 'Unknown' ? '<span class="st warn">? unknown</span>' : esc(r.exposure)}</td>
-                <td class="hide-sm small t2">${esc(r.os || '')}</td><td class="small nowrap">${esc(this.ago(StatusEngine.time(r.lastSeen)))}</td></tr>`).join('') || `<tr><td colspan="${this.canEdit ? 8 : 7}" class="empty">${tab === 'all' ? 'No machine matches.' : '✓ None: nothing to put right here.'}</td></tr>`}
-            </tbody></table></div>${list.length > shown.length ? `<p class="pad small muted">Showing the first ${shown.length} of ${fmtNum(list.length)}: search to narrow it.</p>` : ''}</div>`;
+        this._machList = { list, tab: quick, why, label: label + (Object.keys(F).length ? ' filtered' : '') };
+        this._mt = { pre, tab, G };
+        const sel = M.sel, can = this.canEdit, shown = list.slice(0, M.shown);
+        const cols = this.MCOLS.filter(k => !(k === 'team' && T !== 'ALL' && tab === 'ours'));
+        const th = (k) => `<th class="nowrap ${k === 'os' || k === 'environment' || k === 'automox' ? 'hide-sm' : ''}">${this.MLABEL[k]}<button class="fbtn ${F[k] ? 'on' : ''}" onclick="event.stopPropagation(); UI.mfOpen('${tab}', '${k}', this)" aria-label="Filter ${this.MLABEL[k]}" title="Filter on ${this.MLABEL[k]}">▾${F[k] ? ' filtered' : ''}</button></th>`;
+        const chips = Object.entries(F).map(([k, f]) => `<button class="chip" onclick="UI.mfSet('${tab}', '${k}', null)" title="Remove this filter">${esc(this.MLABEL[k] || k)}: ${esc(f.q !== undefined ? '“' + f.q + '”' : f.vals.length <= 2 ? f.vals.join(', ') : f.vals.slice(0, 2).join(', ') + ' +' + (f.vals.length - 2))} ✕</button>`).join('');
+        const cell = (k, r) => {
+            const v = this.mcol(k, r, G), warn = /^\?/.test(v);
+            if (k === 'machine') return `<td><span class="machine">${esc(v)}</span>${this.pen(r.normalizedName)}${quick === 'unseen' ? `<div class="tiny muted">missing from: ${esc(why(r))}</div>` : ''}${r.status && r.status !== 'Approved' ? `<div class="tiny muted">${esc(r.status)}</div>` : ''}</td>`;
+            if (k === 'os') return `<td class="hide-sm small t2">${esc(r.os || '–')}</td>`;
+            if (k === 'seen') return `<td class="small nowrap">${esc(this.ago(StatusEngine.time(r.lastSeen)))}</td>`;
+            return `<td class="${k === 'environment' || k === 'automox' ? 'hide-sm small' : ''}">${warn ? `<span class="st warn">${esc(v)}</span>` : esc(v)}</td>`;
+        };
+        return `<div class="card"><div class="pad row between"><span class="t2 small">${help}</span>
+                <span class="row"><button class="btn sm" onclick="UI.machExport('list')" ${list.length ? '' : 'disabled'} title="All ${fmtNum(list.length)} machines that match, one name per line (not only those shown)">${ic('b-download-simple')} Machine list</button><button class="btn sm" onclick="UI.machExport('csv')" ${list.length ? '' : 'disabled'} title="All ${fmtNum(list.length)} that match, with team, service, tier, exposure, OS and last seen">${ic('b-download-simple')} CSV</button>
+                <input class="in" type="search" placeholder="Search name, IP, service, OS…" value="${esc(M.q)}" oninput="UI.mach.q=this.value; UI.mach.shown=150; clearTimeout(UI._mt2); UI._mt2=setTimeout(()=>UI.render(), 250)" aria-label="Search machines"></span></div>
+            <div class="fchips"><span class="small"><strong>${fmtNum(list.length)}</strong> of ${fmtNum(base.length)} machine${base.length === 1 ? '' : 's'}${list.length < base.length ? ' match' : ''}</span>${chips}${chips ? `<button class="linkbtn small" onclick="UI.mfClear('${tab}')">Clear all filters</button>` : ''}</div>
+            ${can ? this.bulkBar(list) : ''}
+            <div class="scroll"><table class="tbl"><thead><tr>${can ? `<th style="width:1%"><input type="checkbox" ${list.length && list.every(r => sel.has(r.normalizedName)) ? 'checked' : ''} ${list.length ? '' : 'disabled'} onchange="UI.bulkAll(this.checked)" title="Tick all ${fmtNum(list.length)} that match, not only those shown" aria-label="Tick all ${fmtNum(list.length)} machines"></th>` : ''}${cols.map(th).join('')}</tr></thead><tbody>
+            ${shown.map(r => `<tr>${can ? `<td><input type="checkbox" data-n="${esc(r.normalizedName)}" ${sel.has(r.normalizedName) ? 'checked' : ''} onchange="UI.bulkPick(this.dataset.n, this.checked)" aria-label="Tick ${esc(r.originalName || r.normalizedName)}"></td>` : ''}${cols.map(k => cell(k, r)).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + (can ? 1 : 0)}" class="empty">${base.length ? 'No machine matches these filters.' : '✓ None: nothing to put right here.'}</td></tr>`}
+            </tbody></table></div>${list.length > shown.length ? `<p class="pad small muted row">Showing ${fmtNum(shown.length)} of ${fmtNum(list.length)}. <button class="btn sm" onclick="UI.mach.shown+=150; UI.render()">Show 150 more</button><button class="btn sm" onclick="UI.mach.shown=1e9; UI.render()">Show all ${fmtNum(list.length)}</button></p>` : ''}</div>`;
+    },
+    mfClear(tab) { const A = this.mfAll(); A[tab] = {}; try { localStorage.setItem('cyberview.new.mfilter', JSON.stringify(A)); } catch (e) { } this.mach.shown = 150; this.render(); },
+    mfClose() { const p = document.getElementById('mfpop'); if (p) p.remove(); document.removeEventListener('mousedown', this._mfOut, true); },
+    // the ▾ menu of a column: tick the values to keep (counts are of the machines the other filters leave), or type text
+    mfOpen(tab, key, btn) {
+        this.mfClose();
+        const C = this._mt; if (!C) return;
+        const F = this.mfAll()[tab][key], rows = this.mfApply(C.pre, tab, C.G, key);
+        const cnt = new Map(); rows.forEach(r => { const v = this.mcol(key, r, C.G); cnt.set(v, (cnt.get(v) || 0) + 1); });
+        if (F && F.vals) F.vals.forEach(v => { if (!cnt.has(v)) cnt.set(v, 0); });
+        const ord = this.MORDER[key];
+        const vals = [...cnt].sort((a, b) => ord ? ord.indexOf(a[0]) - ord.indexOf(b[0]) : (b[1] - a[1]) || a[0].localeCompare(b[0]));
+        const text = key === 'machine' || vals.length > 400;
+        const on = (v) => !F || (F.vals ? F.vals.includes(v) : true);
+        const p = document.createElement('div'); p.id = 'mfpop'; p.className = 'mfpop'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Filter ' + this.MLABEL[key]);
+        p.innerHTML = `<div class="row between"><strong>Filter: ${esc(this.MLABEL[key])}</strong><button class="linkbtn" onclick="UI.mfClose()" aria-label="Close">✕</button></div>
+            <input id="mf-q" class="in" style="width:100%;margin-top:8px" placeholder="${text ? 'Contains…' : 'Find a value…'}" value="${esc(F && F.q !== undefined ? F.q : '')}" ${text ? `onkeydown="if (event.key === 'Enter') UI.mfSet('${tab}', '${key}', this.value.trim() ? { q: this.value.trim() } : null)"` : `oninput="const q=this.value.toLowerCase(); document.querySelectorAll('#mfpop .vals label').forEach(l => l.hidden = !l.dataset.v.toLowerCase().includes(q))"`}>
+            ${text ? '' : `<div class="small" style="margin-top:6px"><button class="linkbtn" onclick="document.querySelectorAll('#mfpop .vals label:not([hidden]) input').forEach(c => c.checked = true)">all</button> · <button class="linkbtn" onclick="document.querySelectorAll('#mfpop .vals label:not([hidden]) input').forEach(c => c.checked = false)">none</button></div>
+            <div class="vals">${vals.map(([v, n], i) => `<label data-v="${esc(v)}"><input type="checkbox" data-i="${i}" ${on(v) ? 'checked' : ''}> ${esc(v)}<span class="n">${fmtNum(n)}</span></label>`).join('')}</div>`}
+            <div class="row" style="margin-top:8px"><button class="btn sm primary" id="mf-apply">Apply</button><button class="btn sm" onclick="UI.mfSet('${tab}', '${key}', null)">Clear this filter</button></div>`;
+        document.body.appendChild(p);
+        const r = btn.getBoundingClientRect();
+        p.style.top = (r.bottom + window.scrollY + 4) + 'px'; p.style.left = Math.max(8, Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - 316)) + 'px';
+        document.getElementById('mf-apply').onclick = () => {
+            if (text) { const v = document.getElementById('mf-q').value.trim(); return this.mfSet(tab, key, v ? { q: v } : null); }
+            const picked = [...p.querySelectorAll('.vals input')].filter(c => c.checked).map(c => vals[+c.dataset.i][0]);
+            this.mfSet(tab, key, !picked.length || picked.length === vals.length ? null : { vals: picked });
+        };
+        this._mfOut = (e) => { if (!p.contains(e.target)) this.mfClose(); };
+        setTimeout(() => document.addEventListener('mousedown', this._mfOut, true), 0);
+        (p.querySelector('#mf-q') || p).focus();
     },
 
     // ---------- v4.48 CVEs: is a CVE on our machines, and what will Automox do about it? (the classic CVE Lookup, from the
@@ -1203,19 +1303,21 @@ const UI = {
             const head = e.miss.length ? `<span class="st ${e.all ? 'bad' : 'warn'}" title="${esc(app.missText(e))}">${ic(e.all ? 'b-x-circle' : 'b-warning')} ${esc(app.missLabel(e))}</span>` : `<span class="st ok">${ic('b-check-circle')} Seen recently</span>`;
             return head + app.missLines(e, true).map(l => `<div class="tiny muted">${esc(l.replace(/: not expected \(.*\)$/, ': not expected'))}</div>`).join('');
         };
-        const can = this.canEdit, allMiss = f === 'MISS:ALL';
+        const can = this.canEdit, allMiss = f === 'MISS:ALL', qs = this.mach.qsel;
+        { const ids = new Set(items.map(it => it.id)); [...qs].forEach(id => { if (!ids.has(id)) qs.delete(id); }); }      // approved or rejected meanwhile
         const junk = allMiss && list.length ? `<div class="note warn mb">${ic('b-x-circle')} <strong>Nothing that should see these ${fmtNum(list.length)} machine${list.length === 1 ? '' : 's'} has seen ${list.length === 1 ? 'it' : 'them'} lately.</strong> Most likely junk: old scan targets, rebuilt or renamed machines, test hosts, or machines already gone. Check a few, then reject them.${can ? ` <button class="btn sm" style="margin-left:6px" onclick="UI.qRejectShown()">${ic('b-x-circle')} Reject all ${fmtNum(list.length)} shown</button>` : ''}</div>` : '';
         return `${SB.pending ? '<div class="note mb">⟳ Loading Automox: the Automox column fills in when it arrives.</div>' : ''}${junk}
             <div class="card"><div class="pad"><p class="t2 small" style="margin:0 0 10px">${esc(lead)}${this.team === 'ALL' ? '' : ' Showing machines suggested for ' + esc(this.team) + ' or for no team.'}</p>
                 <div class="row between"><div class="seg" role="group" aria-label="Seen by">${seg}</div>
                 <span class="row"><button class="btn sm" onclick="UI.queueExport()" ${list.length ? '' : 'disabled'} title="All ${fmtNum(list.length)} machines shown by this filter and search, as CSV (not only the first ${fmtNum(Math.min(list.length, 150))})">${ic('b-download-simple')} CSV</button>
                 <input class="in" type="search" placeholder="Search name, IP, service…" value="${esc(this.mach.q)}" oninput="UI.mach.q=this.value; clearTimeout(UI._mt); UI._mt=setTimeout(()=>UI.render(), 250)" aria-label="Search machines waiting for review"></span></div></div>
-            <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Team</th><th>Service</th><th>Seen by</th><th class="hide-sm">Why it is here</th>${can ? '<th></th>' : ''}</tr></thead><tbody>
-            ${shown.map(it => `<tr><td><span class="machine">${esc(it.originalName || it.normalizedName)}</span><div class="tiny muted mono">${esc(it.ipAddress || '')}</div></td>
+            ${can ? this.qBulkBar(list) : ''}
+            <div class="scroll"><table class="tbl"><thead><tr>${can ? `<th style="width:1%"><input type="checkbox" ${list.length && list.every(it => qs.has(it.id)) ? 'checked' : ''} ${list.length ? '' : 'disabled'} onchange="UI.qTickAll(this.checked)" title="Tick all ${fmtNum(list.length)} shown by this filter and search, not only the first 150" aria-label="Tick all ${fmtNum(list.length)} machines"></th>` : ''}<th>Machine</th><th>Team</th><th>Service</th><th>Seen by</th><th class="hide-sm">Why it is here</th>${can ? '<th></th>' : ''}</tr></thead><tbody>
+            ${shown.map(it => `<tr>${can ? `<td><input type="checkbox" data-id="${esc(it.id)}" ${qs.has(it.id) ? 'checked' : ''} onchange="UI.qTick(this.dataset.id, this.checked)" aria-label="Tick ${esc(it.originalName || it.normalizedName)}"></td>` : ''}<td><span class="machine">${esc(it.originalName || it.normalizedName)}</span><div class="tiny muted mono">${esc(it.ipAddress || '')}</div></td>
                 <td>${can ? teamSel(it) : esc(it.suggestedOwner || 'Unknown')}<div class="tiny muted">${esc(it.ownershipSource && it.ownershipSource !== 'Unknown' ? 'from ' + it.ownershipSource : 'no rule matched')}</div></td>
                 <td class="small">${esc(it.detectedService || 'Unclassified')}</td><td>${seenCell(E(it))}</td>
                 <td class="hide-sm small t2">${esc(it.reason || '')}</td>
-                ${can ? `<td class="nowrap"><button class="btn sm primary" data-id="${esc(it.id)}" onclick="UI.qApprove(this.dataset.id)" title="Add it to the register with this team">${ic('b-check-circle')} Approve</button> <button class="btn sm" data-id="${esc(it.id)}" onclick="UI.qReject([this.dataset.id])" title="Junk: drop it and its findings; later syncs will not add it again">${ic('b-x-circle')} Reject</button></td>` : ''}</tr>`).join('') || `<tr><td colspan="6" class="empty">${items.length ? 'No machine matches.' : '✓ Nothing waiting for review.'}</td></tr>`}
+                ${can ? `<td class="nowrap"><button class="btn sm primary" data-id="${esc(it.id)}" onclick="UI.qApprove(this.dataset.id)" title="Add it to the register with this team">${ic('b-check-circle')} Approve</button> <button class="btn sm" data-id="${esc(it.id)}" onclick="UI.qReject([this.dataset.id])" title="Junk: drop it and its findings; later syncs will not add it again">${ic('b-x-circle')} Reject</button></td>` : ''}</tr>`).join('') || `<tr><td colspan="${can ? 7 : 5}" class="empty">${items.length ? 'No machine matches.' : '✓ Nothing waiting for review.'}</td></tr>`}
             </tbody></table></div>${list.length > shown.length ? `<p class="pad small muted">Showing the first ${shown.length} of ${fmtNum(list.length)}: search or filter to narrow it.</p>` : ''}
             <p class="pad tiny muted" style="margin:0">Approve adds the machine to the register with the team chosen; then set its tier and exposure in the other tabs. Reject drops it with its findings, and later Qualys syncs do not add it again. The same Review Queue as the classic site.</p></div>`;
     },
@@ -1224,7 +1326,7 @@ const UI = {
     // choose only the fields to change ("no change" leaves a field alone), confirm. The same rules as the classic site.
     BULK: [['owner', 'Team'], ['status', 'Status'], ['environment', 'Environment'], ['service', 'Service'], ['exposure', 'Exposure'], ['tier', 'Tier'], ['patchNA', 'Automox'], ['os', 'Operating system']],
     bulkBar(list) {
-        const sel = this.mach.sel; if (!sel.size) return '';
+        const sel = this.mach.sel; if (!sel.size) return this.tickHint(list.length);
         const inTab = new Set(list.map(r => r.normalizedName)), out = [...sel].filter(n => !inTab.has(n)).length;
         const o = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`, nc = o('', 'no change');
         const TL = OrgSettings.tiers(), tiers = TL.map((t, i) => ['A', 'B'].map(h => o(`${i + 1}${h}`, `Tier ${i + 1}${h} · ${t.name}`)).join('')).join('');
@@ -1245,6 +1347,7 @@ const UI = {
                 : `<select id="nb-${k}" class="in">${f[k]}</select>`}</label>`).join('')}
                 <button class="btn primary" onclick="UI.bulkApply()">${ic('b-check-circle')} Apply to ${fmtNum(sel.size)} ticked</button></div></div>`;
     },
+    tickHint(n) { return n ? `<p class="small t2" style="margin:0 16px 10px">☐ Tick machines to change several at once; the box in the header ticks all ${fmtNum(n)} here (not only those shown).</p>` : ''; },
     bulkPick(name, on) { const s = this.mach.sel; if (on) s.add(name); else s.delete(name); this.render(); },
     bulkAll(on) { const L = (this._machList || {}).list || [], s = this.mach.sel; L.forEach(r => on ? s.add(r.normalizedName) : s.delete(r.normalizedName)); this.render(); },
     bulkChanges() {
@@ -1308,11 +1411,40 @@ const UI = {
         const one = ids.length === 1 ? ReviewQueueService.getQueue().find(x => x.id === ids[0]) : null;
         if (!confirm(`Reject ${one ? (one.originalName || one.normalizedName) : fmtNum(ids.length) + ' machines'} as junk?\n\nIt leaves the register with its findings, and later Qualys syncs will not add it again (it is remembered as rejected).`)) return;
         ReviewQueueService.resolveBulk(ids.map(id => ({ id, finalOwner: 'Unknown', finalService: '', finalTier: 0, finalExposure: '' })), 'REJECTED');
-        app.invalidateVulnData(); app._staleC = null;
+        app.invalidateVulnData(); app._staleC = null; ids.forEach(id => this.mach.qsel.delete(id));
         StorageService.toast(`${fmtNum(ids.length)} machine${ids.length === 1 ? '' : 's'} rejected`);
         this.refresh();
     },
     qRejectShown() { this.qReject(this._qShown || []); },
+    // v4.53: Waiting for review in bulk, as the classic Review Queue: tick machines (or all shown by the filter and search),
+    // then approve them with a team (or each one's own), a tier and an exposure, or reject them
+    qTick(id, on) { const s = this.mach.qsel; if (on) s.add(id); else s.delete(id); this.render(); },
+    qTickAll(on) { const s = this.mach.qsel; (this._qShown || []).forEach(id => on ? s.add(id) : s.delete(id)); this.render(); },
+    qBulkBar(list) {
+        const s = this.mach.qsel; if (!s.size) return this.tickHint(list.length);
+        const shown = new Set(list.map(it => it.id)), out = [...s].filter(id => !shown.has(id)).length;
+        const o = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`, TL = OrgSettings.tiers();
+        const lab = (l, html) => `<label class="small" style="display:grid;gap:3px"><span class="tiny t2" style="text-transform:uppercase;font-weight:700">${l}</span>${html}</label>`;
+        return `<div class="pad note" style="margin:0 16px 12px" role="region" aria-label="Approve or reject the ticked machines">
+            <div class="row between mb"><strong>${fmtNum(s.size)} machine${s.size === 1 ? '' : 's'} ticked${out ? ` <span class="t2 small">(${fmtNum(out)} not in this filter or search)</span>` : ''}</strong><button class="btn sm" onclick="UI.mach.qsel.clear(); UI.render()">Untick all</button></div>
+            <div class="row" style="flex-wrap:wrap;align-items:flex-end;gap:10px">
+                ${lab('Team', `<select id="nq-team" class="in">${o('', "each one's own (as set in its row)")}${OrgSettings.teams().map(t => o(t, t)).join('')}${o('Unknown', 'Unknown')}</select>`)}
+                ${lab('Tier', `<select id="nq-tier" class="in">${o('0', 'Not set yet')}${TL.map((t, i) => ['A', 'B'].map(h => o(`${i + 1}${h}`, `Tier ${i + 1}${h} · ${t.name}`)).join('')).join('')}</select>`)}
+                ${lab('Exposure', `<select id="nq-exp" class="in">${['Unknown', 'Internal', 'DMZ', 'Internet Facing'].map(x => o(x, x)).join('')}</select>`)}
+                <button class="btn primary" onclick="UI.qApproveTicked()">${ic('b-check-circle')} Approve ${fmtNum(s.size)} ticked</button>
+                <button class="btn" onclick="UI.qReject([...UI.mach.qsel])">${ic('b-x-circle')} Reject ${fmtNum(s.size)} ticked</button></div></div>`;
+    },
+    qApproveTicked() {
+        const s = this.mach.qsel, Q = ReviewQueueService.getQueue(), items = Q.filter(it => s.has(it.id)); if (!items.length) return;
+        const $ = (id) => document.getElementById(id), team = $('nq-team').value, tv = $('nq-tier').value, exp = $('nq-exp').value;
+        const teamOf = (it) => team || ($('qt-' + it.id) || {}).value || it.suggestedOwner || 'Unknown';
+        const teams = new Set(items.map(teamOf));
+        if (!confirm(`Approve ${fmtNum(items.length)} machine${items.length === 1 ? '' : 's'} into the register?\n\n• Team → ${team || (teams.size === 1 ? [...teams][0] : "each one's own (" + fmtNum(teams.size) + ' teams)')}\n• Tier → ${$('nq-tier').selectedOptions[0].text}\n• Exposure → ${exp}`)) return;
+        ReviewQueueService.resolveBulk(items.map(it => ({ id: it.id, finalOwner: teamOf(it), finalService: it.detectedService || 'Unclassified', finalTier: tv === '0' ? 0 : tv, finalExposure: exp })), 'APPROVED');
+        app.invalidateVulnData(); app._staleC = null; s.clear();
+        StorageService.toast(`✓ Approved ${fmtNum(items.length)} machine${items.length === 1 ? '' : 's'}`);
+        this.refresh();
+    },
 
     // ---------- Step 3: the priority model
     async vModel() {
@@ -1563,13 +1695,72 @@ const UI = {
         if ((m = s.match(/Debian\D*(\d+)/i))) return 'Debian ' + m[1];
         return s.split(/\s+/).slice(0, 2).join(' ');
     },
+    // v4.53 Microsoft Security Update Guide: the KB for each Windows version these machines run (the server asks Microsoft with
+    // the CVE numbers only and caches a day; the OS names are matched on the server, never sent out)
+    async msrcFill() {
+        const c = this._fixCtx; if (!c || StorageService.mode !== 'server') return;
+        const win = c.rows.filter(({ x }) => /windows/i.test(c.reg(x.d.asset).os || ''));
+        if (!win.length && !/microsoft|windows|\.net|office|exchange|sql server|sharepoint|edge/i.test(c.g.title || '')) return;
+        const qm = (this.data && this.data.vd && this.data.vd.qmap) || new Map();
+        const qs = c.g.family ? [c.g.newest, ...c.g.members.filter(m => m !== c.g.newest)].map(m => qm.get(m.qid) || {}) : [c.q];
+        const ids = [...new Set(qs.flatMap(qq => (qq.cves || []).map(x => String(x.id || x).toUpperCase())))].slice(0, 20);
+        const box = document.getElementById('msrc-box'), key = c.key;
+        const cells = () => document.querySelectorAll('#page [data-msos]');
+        if (!ids.length) { cells().forEach(td => { td.innerHTML = '<span class="muted">– no CVE to look up</span>'; }); return; }
+        const oses = [...new Set(win.map(({ x }) => String(c.reg(x.d.asset).os || '').slice(0, 200)))].slice(0, 200);
+        const ck = ids.join(',') + '|' + oses.join('|');
+        let j = (this._msrc = this._msrc || {})[ck];
+        if (!j) {
+            try { const r = await fetch('api/msrc?' + new URLSearchParams([['ids', ids.join(',')], ...oses.map(o => ['os', o])])); j = r.ok ? await r.json() : { docs: {}, byOs: {}, errors: ids, http: r.status }; }
+            catch (e) { j = { docs: {}, byOs: {}, errors: ids }; }
+            if (!(j.errors || []).length) this._msrc[ck] = j;
+        }
+        if (!this._fixCtx || this._fixCtx.key !== key || !document.getElementById('msrc-box')) return;        // moved on meanwhile
+        c.msrc = j;
+        const docs = Object.values(j.docs || {}), ms = docs.filter(d => !d.none && !d.error), failed = docs.length && docs.every(d => d.error);
+        // By operating system: the update for each family (machines of one family may run several versions)
+        const fam = new Map();
+        c.rows.forEach(({ x }) => { const os = String(c.reg(x.d.asset).os || '').slice(0, 200), f = this.osFam(os); if (!fam.has(f)) fam.set(f, { m: new Set(), hit: new Set(), kbs: new Map() });
+            const F = fam.get(f); F.m.add(x.d.asset); (j.byOs[os] || []).forEach(u => { F.hit.add(x.d.asset); F.kbs.set(u.kb + '|' + u.product, u); }); });
+        const all = new Map();
+        cells().forEach(td => { const F = fam.get(td.dataset.msos); if (!F || !/^Windows/.test(td.dataset.msos)) return;
+            if (failed) { td.innerHTML = '<span class="muted">⚠ Microsoft not reachable</span>'; return; }
+            const L = [...F.kbs.values()]; L.forEach(u => all.set(u.kb + '|' + u.product, u));
+            const many = new Set(L.map(u => u.product)).size > 1;
+            td.innerHTML = L.length ? L.slice(0, 4).map(u => `<div><a href="${esc(u.url || 'https://support.microsoft.com/help/' + u.kb.slice(2))}" target="_blank" rel="noopener noreferrer"><strong>${esc(u.kb)}</strong></a>${/hotpatch/i.test(u.sub || '') ? ' <span class="tiny">(Hotpatch: enrolled machines only)</span>' : ''}${many ? ` <span class="tiny t2">${esc(u.product.replace(/ for x64-based Systems$/, ''))}</span>` : ''}<div class="tiny muted">${u.build ? 'build ' + esc(u.build) + ' · ' : ''}${/yes/i.test(u.restart) ? 'restart needed' : /no/i.test(u.restart) ? 'no restart' : 'restart: ' + esc(u.restart || '?')} · ${esc(u.month)}</div></div>`).join('')
+                    + (L.length > 4 ? `<div class="tiny muted">+${fmtNum(L.length - 4)} more</div>` : '') + (F.hit.size < F.m.size ? `<div class="tiny muted">${fmtNum(F.m.size - F.hit.size)} machine${F.m.size - F.hit.size === 1 ? '' : 's'}: version not listed by Microsoft</div>` : '')
+                : `<span class="muted">${ms.some(d => d.action && !(d.fixes || []).length) ? 'no update: see Microsoft\'s guidance' : 'not listed for this version'}</span>`; });
+        // the answer line: Microsoft's KBs beat any sentence
+        const ans = document.getElementById('fix-answer'), K = [...all.values()];
+        if (ans && K.length) {
+            const byKb = new Map(); K.forEach(u => { const p = u.product.replace(/ for x64-based Systems$/, '').replace(/ \(Server Core installation\)$/, ' Core'); if (!byKb.has(u.kb)) byKb.set(u.kb, new Set()); byKb.get(u.kb).add(p); });
+            const parts = [...byKb].map(([kb, ps]) => `${kb} on ${[...ps].slice(0, 2).join(', ')}${ps.size > 2 ? ' +' + (ps.size - 2) : ''}`);
+            ans.textContent = `Install Microsoft's ${K[0].month} security update: ${parts.slice(0, 3).join('; ')}${parts.length > 3 ? `; and ${fmtNum(parts.length - 3)} more (By operating system below)` : ''}`;
+        } else if (ans && ms.some(d => d.action && !(d.fixes || []).length)) ans.textContent = 'Microsoft: no update, customer action required: follow Microsoft\'s guidance under How to fix';
+        // Microsoft's guidance, CVE by CVE
+        if (failed) { box.hidden = false; box.innerHTML = `<h2>${ic('b-info')} Microsoft's guidance</h2><p class="small"><span class="st warn">⚠ Microsoft's Security Update Guide could not be reached</span> <span class="t2">(offline or blocked). The vendor's fix above still applies.</span></p>`; return; }
+        if (!ms.length) return;
+        const clip = (t, n) => esc(String(t || '').slice(0, n)) + (String(t || '').length > n ? '…' : '');
+        box.hidden = false;
+        box.innerHTML = `<h2>${ic('b-info')} Microsoft's guidance <span class="tiny muted" style="font-weight:400">(Security Update Guide)</span></h2>
+            <div style="display:grid;gap:10px">${ms.slice(0, 8).map(d => { const noFix = !(d.fixes || []).length;
+                return `<div><div><a class="mono" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">${esc(d.cve)} ${ic('b-arrow-square-out')}</a> <strong>${esc(d.title)}</strong>
+                    <span class="tiny t2">${[d.severity, d.impact].filter(Boolean).map(esc).join(' · ')}${d.exploited ? ' · exploited: ' + (d.exploited === 'Yes' ? '<strong>⚑ yes</strong>' : esc(d.exploited.toLowerCase())) : ''}</span>
+                    ${noFix ? ` <span class="chip${d.action ? ' hot' : ''}">${d.action ? '⚠ no update: customer action required' : 'no update'}</span>` : ''}</div>
+                    ${(d.mitigations || []).map(t => `<div class="small"><strong>Mitigation:</strong> <span style="white-space:pre-line">${clip(t, 500)}</span></div>`).join('')}
+                    ${(d.workarounds || []).map(t => `<div class="small"><strong>Workaround:</strong> <span style="white-space:pre-line">${clip(t, 500)}</span></div>`).join('')}
+                    ${d.about ? `<details ${noFix && d.action ? 'open' : ''}><summary class="small">Microsoft's description and FAQ${noFix && d.action ? ' (how to do it)' : ''}</summary><div class="small t2" style="white-space:pre-line;margin-top:4px">${clip(d.about, 2400)}</div></details>` : ''}</div>`; }).join('')}</div>
+            ${ms.length > 8 ? `<p class="tiny muted">The first 8 of ${fmtNum(ms.length)} Microsoft CVEs.</p>` : ''}
+            <p class="tiny muted" style="margin:8px 0 0">From Microsoft's Security Update Guide; only CVE numbers were sent. The KB for each Windows version is in By operating system above; the CSV has it per machine.</p>`;
+    },
     fixCsv() {
         const c = this._fixCtx; if (!c) return;
-        const rows = [['Machine', 'Team', 'Service', 'OS', 'Priority', 'Due', 'Automox', 'When', 'Why', 'Packages', 'First found', 'Age (days)', 'QIDs']];
+        const MS = c.msrc && c.msrc.byOs, msKb = (os) => MS ? [...new Set((MS[String(os || '').slice(0, 200)] || []).map(m => m.kb))].join('; ') : '';
+        const rows = [['Machine', 'Team', 'Service', 'OS', 'Priority', 'Due', 'Automox', 'When', 'Why', 'Packages', 'First found', 'Age (days)', 'QIDs', ...(MS ? ['Microsoft update'] : [])]];
         c.rows.forEach(({ x, a }) => { const r = c.reg(x.d.asset);
             rows.push([r.originalName || x.d.asset, r.owner || 'Unknown', r.service || 'Unclassified', r.os || '', 'P' + x.e.p, x.e.due ? new Date(x.e.due).toISOString().slice(0, 10) : '',
                 a ? ({ will: 'will install', later: 'later', blocked: 'blocked', manual: 'by hand', done: 'installed' }[a.b] || a.b) : '', a && a.when ? new Date(a.when).toISOString().slice(0, 10) : '', a ? a.why || '' : '', a ? (a.pkgs || []).join('; ') : '',
-                String(x.d.first || '').slice(0, 10), x.d.age || 0, (x.qids || [x.d.qid]).join(' ')]); });
+                String(x.d.first || '').slice(0, 10), x.d.age || 0, (x.qids || [x.d.qid]).join(' '), ...(MS ? [msKb(r.os)] : [])]); });
         this.download(`machines-${String(c.g.family ? c.g.title : 'qid-' + c.g.qid).replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(0, 60)}.csv`, this.csvText(rows), 'text/csv');
         StorageService.toast(`Exported ${fmtNum(c.rows.length)} machines`);
     },
@@ -1651,16 +1842,16 @@ const UI = {
         const byOs = new Map();
         rows.forEach(({ x, a }) => { const f = this.osFam(reg(x.d.asset).os); if (!byOs.has(f)) byOs.set(f, { n: new Set(), will: new Set(), later: new Set(), blocked: new Set(), manual: new Set(), done: new Set() });
             const o = byOs.get(f); o.n.add(x.d.asset); if (a && o[a.b]) o[a.b].add(x.d.asset); });
-        const osRows = [...byOs].sort((p, q2) => q2[1].n.size - p[1].n.size || p[0].localeCompare(q2[0]));
+        const osRows = [...byOs].sort((p, q2) => q2[1].n.size - p[1].n.size || p[0].localeCompare(q2[0])), anyWin = osRows.some(([f]) => /^Windows/.test(f));
         const osHTML = `<div class="card"><div class="pad"><h2 style="margin:0">${ic('d-cpu')} By operating system</h2><p class="tiny muted" style="margin:4px 0 0">The same fix, machine kind by machine kind: who has to act on which.</p></div>
-            <div class="scroll"><table class="tbl"><thead><tr><th>Operating system</th><th style="text-align:right">Machines</th>${axOn ? '<th>⟳ Automox will patch</th><th>⚠ Blocked</th><th>' + ic('b-hand') + ' By hand</th><th>✓ Installed</th>' : ''}</tr></thead><tbody>
-            ${osRows.map(([f, o]) => `<tr><td><strong>${esc(f)}</strong></td><td class="mono" style="text-align:right">${fmtNum(o.n.size)}</td>${axOn ? `<td class="mono">${o.will.size + o.later.size ? fmtNum(o.will.size + o.later.size) : '–'}</td><td class="mono">${o.blocked.size ? fmtNum(o.blocked.size) : '–'}</td><td class="mono">${o.manual.size ? fmtNum(o.manual.size) : '–'}</td><td class="mono">${o.done.size ? fmtNum(o.done.size) : '–'}</td>` : ''}</tr>`).join('')}
+            <div class="scroll"><table class="tbl"><thead><tr><th>Operating system</th><th style="text-align:right">Machines</th>${axOn ? '<th>⟳ Automox will patch</th><th>⚠ Blocked</th><th>' + ic('b-hand') + ' By hand</th><th>✓ Installed</th>' : ''}${anyWin ? '<th>Microsoft update</th>' : ''}</tr></thead><tbody>
+            ${osRows.map(([f, o]) => `<tr><td><strong>${esc(f)}</strong></td><td class="mono" style="text-align:right">${fmtNum(o.n.size)}</td>${axOn ? `<td class="mono">${o.will.size + o.later.size ? fmtNum(o.will.size + o.later.size) : '–'}</td><td class="mono">${o.blocked.size ? fmtNum(o.blocked.size) : '–'}</td><td class="mono">${o.manual.size ? fmtNum(o.manual.size) : '–'}</td><td class="mono">${o.done.size ? fmtNum(o.done.size) : '–'}</td>` : ''}${anyWin ? `<td class="small" data-msos="${esc(f)}">${/^Windows/.test(f) ? '<span class="muted">⟳ asking Microsoft…</span>' : '<span class="muted">–</span>'}</td>` : ''}</tr>`).join('')}
             </tbody></table></div></div>`;
         const T = this.fixTab, tabs = [['how', ic('b-list-checks') + ' How to fix'], ['mach', `${ic('d-cpu')} Machines (${fmtNum(g.machines.size)})`], ['bg', `${ic('b-info')} Background`]];
         const panel = (id, html) => `<div class="dbody" data-fpanel="${id}" ${T === id ? '' : 'hidden'}>${html}</div>`;
         return this.dHead('d-wrench', 4, `How to fix · ${g.family ? fmtNum(g.members.length) + ' updates for one product' : 'QID ' + esc(g.qid)}`, esc(g.family ? g.title : plain(g.title)),
                 `<div style="margin-top:4px">${this.pBadge(g.p, g.word)} ${g.kev ? '<span class="chip hot">⚑ CISA KEV</span>' : g.exploited ? '<span class="chip hot">⚑ exploited</span>' : ''}${g.epss ? `<span class="chip">EPSS ${(g.epss * 100).toFixed(g.epss < 0.1 ? 1 : 0)}%</span>` : ''}${g.patchable ? '<span class="chip">patch available</span>' : '<span class="chip">no patch</span>'} <span class="tiny muted">${esc(P.name)}</span></div>`)
-            + `<div class="card pad answer mb"><div class="eyebrow">The fix</div><div class="big">${esc(install)}</div>
+            + `<div class="card pad answer mb"><div class="eyebrow">The fix</div><div class="big" id="fix-answer">${esc(install)}</div>
                 <div class="who">${who}<span>${ic('b-clock')} ${this.dueTxt(g.due)}</span></div>
                 ${kev ? `<p class="small" style="margin:10px 0 0"><span class="chip hot">⚑ CISA KEV</span> <strong>CISA's required action:</strong> ${esc(kev.action || '')}${kev.ransomware === 'Known' ? ' · <strong>used by ransomware</strong>' : ''}</p>` : ''}
                 <div class="row mt">${can ? `<button class="btn primary" onclick="UI.trackForm()">${ic('b-list-checks')} Track this fix</button>` : ''}<button class="btn" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn" onclick="UI.fixCsv()">${ic('b-download-simple')} CSV</button>
@@ -1674,6 +1865,7 @@ const UI = {
             <div class="card pad"><h2>${ic('b-info')} The vendor's fix <span class="tiny muted" style="font-weight:400">(Qualys${g.family ? ', for the newest update' : ''})</span></h2>
                 <div class="prose">${q.solution ? linkify(esc(plain(q.solution))) : '<span class="muted">Qualys gives no solution text for this one: use the public fix data below.</span>'}</div>
                 <div id="insp-rh"></div></div>
+            <div class="card pad" id="msrc-box" hidden></div>
             <div class="card pad"><div class="row between"><h2 style="margin:0">${ic('d-chart-line-up')} Public fix data</h2><button class="btn sm" onclick="UI.intel(this)">${ic('b-magnifying-glass')} Look up</button></div>
                 <div id="intel-box" class="small t2" style="margin-top:8px">Fix versions and advisories from NVD, CISA KEV, FIRST EPSS, Red Hat and OSV.dev. Only the CVE numbers are sent.</div></div>
             <div class="card pad"><div class="row between"><h2 style="margin:0">${ic('d-sliders-horizontal')} AI remediation plan</h2><span class="row"><button class="btn sm" onclick="UI.ai('qid', '${esc(String(rep.qid))}')">Generate</button><button class="btn sm" title="Ask again" onclick="UI.ai('qid', '${esc(String(rep.qid))}', true)">${ic('b-arrows-clockwise')}</button></span></div>

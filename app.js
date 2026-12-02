@@ -1,7 +1,7 @@
         // CyberView engine and classic pages (v4.39.0): moved out of index.html unchanged so the new-look site (new/index.html)
         // can use the very same data, rules and editing code. index.html loads this file, then starts the classic app.
         // The release, shown by both sites (classic sidebar, new-look header). Bump it with server/app.py VERSION and the ?v= on both pages.
-        const APP_VERSION = '4.48.0', APP_VERSION_DATE = '2 Dec 2026';
+        const APP_VERSION = '4.49.0', APP_VERSION_DATE = '2 Dec 2026';
         // ==========================================
         // SINGLE INSTANCE CLASSES
         // ==========================================
@@ -1028,18 +1028,32 @@
             static closed() { return this.load().pins.filter(p => p.closedAt).sort((a, b) => String(b.closedAt).localeCompare(String(a.closedAt))); }
             static get(cve) { return this.load().pins.find(p => p.cve === cve && !p.closedAt) || null; }
             static who(app) { return (app && app.me && app.me.user) || 'this browser'; }
+            // v4.49: on the server only the server writes the pins (pin / close / reopen are requests; it adds the points
+            // itself after every data change), so two pages can never overwrite each other's pins
+            static server() { return StorageService.mode === 'server'; }
+            static apply(j) { if (!j || !j.doc) return; StorageService._cache[StorageService.KEYS.CVE_WATCH] = j.doc; StorageService._rev[StorageService.KEYS.CVE_WATCH] = j.revision; StorageService.rev++; }
+            static async ask(what, body) {
+                const r = await fetch('api/cvewatch/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                const j = await r.json().catch(() => ({}));
+                if (!r.ok) throw new Error(j.detail || j.error || ('the server refused (' + r.status + ')'));
+                this.apply(j); return j;
+            }
+            static async pull() { if (!this.server()) return; try { const r = await fetch('api/cvewatch', { cache: 'no-store' }); if (r.ok) this.apply(await r.json()); } catch (e) { } }
             static async pin(app, cve, note, target) {
+                if (this.server()) { await this.ask('pin', { cve, note, target }); return; }
                 const o = this.load(), p = o.pins.find(x => x.cve === cve && !x.closedAt);
                 if (p) { p.note = note; p.target = target; this.save(o); return; }
                 o.pins.push({ cve, note: note || '', target: target || '', by: this.who(app), at: new Date().toISOString(), hist: [] });
                 this.save(o);
                 await this.snapshot(app, 'pin', [cve]);
             }
-            static close(app, cve, why) {
+            static async close(app, cve, why) {
+                if (this.server()) { await this.ask('close', { cve, why }); return; }
                 const o = this.load(), p = o.pins.find(x => x.cve === cve && !x.closedAt); if (!p) return;
                 Object.assign(p, { closedAt: new Date().toISOString(), closedBy: this.who(app), closeWhy: why || 'closed' }); this.save(o);
             }
             static async reopen(app, cve) {
+                if (this.server()) { await this.ask('reopen', { cve }); return; }
                 const o = this.load(); if (o.pins.some(x => x.cve === cve && !x.closedAt)) return;
                 const p = o.pins.filter(x => x.cve === cve).sort((a, b) => String(b.closedAt).localeCompare(String(a.closedAt)))[0]; if (!p) return;
                 delete p.closedAt; delete p.closedBy; delete p.closeWhy; p.clearSince = null; this.save(o);
@@ -1047,6 +1061,7 @@
             }
             static count(pt, team) { return !pt ? null : team === 'ALL' ? pt.open : (pt.byTeam?.[team] || 0); }
             static async snapshot(app, src, only = null) {
+                if (this.server()) return;          // v4.49: the server adds the points after every data change
                 const o = this.load(), now = Date.now(); let changed = false;
                 for (const p of o.pins) {
                     if (p.closedAt || (only && !only.includes(p.cve))) continue;
@@ -4840,15 +4855,15 @@
             async cvePinSave(id) {
                 const note = (document.getElementById('cve-pin-note-' + id)?.value || '').trim().slice(0, 200), target = document.getElementById('cve-pin-target-' + id)?.value || '';
                 const was = !!CveWatch.get(id);
-                await CveWatch.pin(this, id, note, target);
+                try { await CveWatch.pin(this, id, note, target); } catch (e) { StorageService.toast(e.message); return; }
                 StorageService.toast(was ? `${id}: saved` : `${id} pinned: its count is tracked after every sync`);
                 this.renderCve(true);
             }
             cveUnpin(id) {
                 if (!confirm(`Stop watching ${id}? It moves to the closed list, with its history, and can be watched again.`)) return;
-                CveWatch.close(this, id, 'stopped by hand'); this.renderCve(true);
+                CveWatch.close(this, id, 'stopped by hand').then(() => this.renderCve(true), e => StorageService.toast(e.message));
             }
-            async cveWatchAgain(id) { await CveWatch.reopen(this, id); this.renderCve(true); }
+            async cveWatchAgain(id) { try { await CveWatch.reopen(this, id); } catch (e) { StorageService.toast(e.message); } this.renderCve(true); }
             cveOpen(id) {
                 const cur = Prefs.get('cve', {}), again = this.currentView === 'cve' && App.cveIds(cur.q).join(' ') === id;     // v4.21: a second click closes it
                 Prefs.set('cve', { ...cur, q: again ? '' : id }); this.cveSel = new Set(); this._cve = null; this._cveDelta = null;
@@ -4859,6 +4874,7 @@
             // The table of watched CVEs, for the sidebar team. Counts are official (accepted risk left out, like team status).
             async renderCveWatch() {
                 const el = document.getElementById('cve-watch'); if (!el) return;
+                await CveWatch.pull();             // v4.49: the server's newest points
                 const pins = CveWatch.open(), closed = CveWatch.closed();
                 if (!pins.length && !closed.length) { el.innerHTML = ''; return; }
                 const seq = this._cwSeq = (this._cwSeq || 0) + 1, tm = App.team(), D = App.dateText;

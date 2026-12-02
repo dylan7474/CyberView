@@ -417,6 +417,29 @@ st, r = admin.call("POST", "/api/admin/relational/verify")
 check("relational tables still match with the repeated ids repaired", st == 200 and r.get("ok") is True, [c for c in (r or {}).get("checks", []) if not c.get("ok")] or r)
 check("the reads still come from the relational tables", admin.call("GET", "/api/admin/relational")[1].get("reads") == "relational")
 
+# v4.49 Watched CVEs: only the server writes the pins; pin, close and reopen are requests (editors), anyone signed in reads them
+check("watch: a viewer cannot pin", vw.call("POST", "/api/cvewatch/pin", {"cve": "CVE-2024-6387"})[0] == 403)
+st, r = ed.call("POST", "/api/cvewatch/pin", {"cve": "look at cve-2024-6387 please", "note": "sprint 12", "target": "2026-12-15"})
+pins = (r or {}).get("doc", {}).get("pins", [])
+check("watch: an editor pins a CVE (the number picked out of the text), with the note, target and who", st == 200 and len(pins) == 1 and (pins[0]["cve"], pins[0]["note"], pins[0]["target"], pins[0]["by"]) == ("CVE-2024-6387", "sprint 12", "2026-12-15", "ed1"), r)
+rev0 = r["revision"] if st == 200 else 0
+st, r = ed.call("POST", "/api/cvewatch/pin", {"cve": "CVE-2024-6387", "note": "sprint 13", "target": ""})
+check("watch: pinning it again changes the note and target, never a second pin", st == 200 and len(r["doc"]["pins"]) == 1 and r["doc"]["pins"][0]["note"] == "sprint 13" and r["revision"] == rev0 + 1, r)
+check("watch: one CVE at a time", ed.call("POST", "/api/cvewatch/pin", {"cve": "CVE-2024-6387 CVE-2023-44487"})[0] == 400)
+check("watch: a target that is not a date is refused", ed.call("POST", "/api/cvewatch/pin", {"cve": "CVE-2023-44487", "target": "soon"})[0] == 400)
+st, g = vw.call("GET", "/api/cvewatch")
+check("watch: a viewer reads the pins as stored, with the revision", st == 200 and g["doc"]["pins"][0]["cve"] == "CVE-2024-6387" and g["revision"] == rev0 + 1, g)
+st, sv = vw.call("GET", "/api/state")
+check("watch: the classic site's copy (gov_cve_watch) is the same", sv["gov_cve_watch"]["data"] == g["doc"] and sv["gov_cve_watch"]["revision"] == g["revision"], sv.get("gov_cve_watch"))
+st, r = ed.call("POST", "/api/cvewatch/close", {"cve": "CVE-2024-6387", "why": "patched in sprint 13"})
+p0 = r["doc"]["pins"][0] if st == 200 else {}
+check("watch: closing keeps it, with when, who and why", st == 200 and p0.get("closedAt") and p0.get("closedBy") == "ed1" and p0.get("closeWhy") == "patched in sprint 13", r)
+check("watch: closing one that is not watched says so", ed.call("POST", "/api/cvewatch/close", {"cve": "CVE-2024-6387"})[0] == 404)
+st, r = ed.call("POST", "/api/cvewatch/reopen", {"cve": "CVE-2024-6387"})
+p0 = r["doc"]["pins"][0] if st == 200 else {}
+check("watch: watched again, the same pin with its history", st == 200 and len(r["doc"]["pins"]) == 1 and not p0.get("closedAt") and p0.get("note") == "sprint 13", r)
+check("watch: reopening one never watched says so", ed.call("POST", "/api/cvewatch/reopen", {"cve": "CVE-2020-0001"})[0] == 404)
+
 # logout ends the session
 check("logout", admin.call("POST", "/api/logout")[0] == 200 and admin.call("GET", "/api/state")[0] == 401)
 print("\n%d failed" % len(fails) if fails else "\nall passed")

@@ -24,6 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 
 import automox
 import cve
+import cvewatch
 import eol
 import epss
 import redhat
@@ -33,7 +34,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.48.0"
+VERSION = "4.49.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -711,6 +712,7 @@ def _q_build_live(reason):
             _QCACHE["ann"] = {k: v for k, v in _QCACHE["ann"].items() if v[0] is D}
             for k in [k for k, v in _QRES.items() if v[0] is not base]:
                 del _QRES[k]
+        _cvewatch_after(D, A, now)
         secs = time.time() - t0
         _QREFRESH.update({"secs": round(secs, 1), "why": reason, "at": now_iso()})
         print(f"[q] answers ready in {secs:.1f} s because {reason} (data {td:.1f} s, status rules {tr:.1f} s, facts and Automox plan {tb:.1f} s, "
@@ -990,10 +992,145 @@ def q_cve(ids: str, team: str = "ALL", model: str = "", at: str = "", rows: int 
     M = _q_model(D, model)
     C = cve.lookup(D, A, _q_ann(D, now), want, team, now, base, M)
     ep = D.get("epssCve") or {}
-    out = {**{k: v for k, v in C.items() if k != "list"}, "at": now, "updating": upd, "preset": M["preset"], "machines": len(C["list"]),
+    out = {**{k: v for k, v in C.items() if k not in ("list", "hiddenSet")}, "at": now, "updating": upd, "preset": M["preset"], "machines": len(C["list"]),
            "states": {b: sum(1 for x in C["list"] if x["state"]["b"] == b) for b in cve.STATE_ORDER},
            "epss": {c: ep[c] for c in want if c in ep}, "list": [cve.row_out(x) for x in C["list"]] if rows else []}
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+# ---- v4.49 Watched CVEs: the server keeps the pins (server/cvewatch.py); pages read them here and ask it to pin, close or reopen
+def _cvewatch_after(D, A, now):
+    """After new answers: every watched CVE gets its point and the machines that changed. Never stops the answers."""
+    try:
+        with conn_ctx() as c, c.cursor() as cur:
+            n = cvewatch.snapshot(cur, D, A, _q_ann(D, now), now)
+        if n:
+            print(f"[cvewatch] {n} watched CVE(s) updated", flush=True)
+    except Exception as e:
+        print("[cvewatch] could not update the watched CVEs:", e, flush=True)
+
+
+def _cvewatch_ctx(cur):
+    """(now, D, A, ann) for a pin's first point, or None when the server cannot answer yet (the next data change adds it)."""
+    try:
+        now, D, A, base, upd = _q_ctx(cur, "")
+        return now, D, A, _q_ann(D, now)
+    except HTTPException:
+        return None
+
+
+@app.get("/api/cvewatch")
+def cvewatch_get():
+    """The pins as stored (the classic site refreshes its copy with this; only the server writes them from v4.49)."""
+    with conn_ctx() as c, c.cursor() as cur:
+        rev, doc = cvewatch.load(cur)
+    return {"revision": rev, "doc": doc}
+
+
+@app.get("/api/q/cvewatch")
+def q_cvewatch(team: str = "ALL", at: str = ""):
+    """The watched CVEs for a team: each open pin with its count now, the change since pinned, what Automox will do, the
+    target date in words, the trend, and machine by machine what was fixed (and when) or is new since it was pinned."""
+    with conn_ctx() as c, c.cursor() as cur:
+        rev, doc = cvewatch.load(cur)
+        now, D, A, base, upd = _q_ctx(cur, at)
+    ann = _q_ann(D, now)
+    reg = {r.get("normalizedName"): r for r in D["register"] if isinstance(r, dict)}
+    pins, closed = [], []
+    for p in doc["pins"]:
+        if not p.get("cve"):
+            continue
+        if cvewatch.is_open(p):
+            C = cve.lookup(D, A, ann, [p["cve"]], team, now)
+            pins.append({**{k: p.get(k) for k in ("cve", "note", "target", "by", "at", "clearSince")}, "title": C["qinfo"][0]["title"] if C["qinfo"] else "",
+                         "kev": C["kev"].get(p["cve"]), "n": len(C["list"]), "states": {b: sum(1 for x in C["list"] if x["state"]["b"] == b) for b in cve.STATE_ORDER},
+                         "ax": C["ax"], "first": cvewatch.count((p.get("hist") or [None])[0], team), "trend": cvewatch.trend(p, team),
+                         "status": cvewatch.status(p, C, now), "progress": cvewatch.progress(p, C, reg, team), "points": len(p.get("hist") or []),
+                         "lastWhen": max([x["state"].get("when") or 0 for x in C["list"] if x["state"]["b"] == "will"] or [0])})
+        else:
+            closed.append({**{k: p.get(k) for k in ("cve", "note", "at", "closedAt", "closedBy", "closeWhy")}, "trend": cvewatch.trend(p, "ALL", 4)})
+    closed.sort(key=lambda x: str(x.get("closedAt") or ""), reverse=True)
+    out = {"at": now, "updating": upd, "team": team, "revision": rev, "pins": pins, "closed": closed[:50], "closedCount": len(closed), "clearDays": cvewatch.CLEAR_DAYS}
+    return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+def _cvewatch_write(request, change):
+    """Lock the pins, apply change(doc, user, ctx) -> what to say, save. Returns {ok, revision, doc, said}."""
+    user = current_user(request)
+    with conn_ctx() as c, c.cursor() as cur:
+        ctx = _cvewatch_ctx(cur)
+        rev, doc = cvewatch.load(cur, lock=True)
+        said = change(doc, user, ctx)
+        rev = cvewatch.save(cur, rev, doc, user)
+        audit(cur, user, "cve watch", said)
+    return {"ok": True, "revision": rev, "doc": doc, "said": said}
+
+
+def _cve_one(body):
+    ids = cve.cve_ids((body or {}).get("cve"))
+    if len(ids) != 1:
+        raise HTTPException(400, "give one CVE number, e.g. CVE-2024-6387")
+    return ids[0]
+
+
+@app.post("/api/cvewatch/pin")
+def cvewatch_pin(request: Request, body: dict = Body(...)):
+    """Watch a CVE (or change a watched one's note and target date). Its first point and machines are recorded now."""
+    cid = _cve_one(body)
+    note, target = str(body.get("note") or "").strip()[:200], str(body.get("target") or "").strip()[:10]
+    if target and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", target):
+        raise HTTPException(400, "target must be a date (YYYY-MM-DD)")
+
+    def change(doc, user, ctx):
+        p = cvewatch.find_open(doc, cid)
+        if p:
+            p.update({"note": note, "target": target})
+            return f"{cid}: note and target saved"
+        now = ctx[0] if ctx else rules.now_ms()
+        p = {"cve": cid, "note": note, "target": target, "by": user, "at": cvewatch.iso(now), "hist": []}
+        doc["pins"].append(p)
+        if ctx:
+            now, D, A, ann = ctx
+            live = {r.get("normalizedName") for r in D["register"] if isinstance(r, dict) and r.get("status") != "Retired"}
+            cvewatch.point(p, cve.lookup(D, A, ann, [cid], "ALL", now), now, "pin", live)
+        return f"{cid} pinned" + (f" ({note})" if note else "")
+    return _cvewatch_write(request, change)
+
+
+@app.post("/api/cvewatch/close")
+def cvewatch_close(request: Request, body: dict = Body(...)):
+    cid = _cve_one(body)
+    why = str(body.get("why") or "").strip()[:200] or "stopped by hand"
+
+    def change(doc, user, ctx):
+        p = cvewatch.find_open(doc, cid)
+        if not p:
+            raise HTTPException(404, f"{cid} is not being watched")
+        p.update({"closedAt": cvewatch.iso(rules.now_ms()), "closedBy": user, "closeWhy": why})
+        return f"{cid} closed: {why}"
+    return _cvewatch_write(request, change)
+
+
+@app.post("/api/cvewatch/reopen")
+def cvewatch_reopen(request: Request, body: dict = Body(...)):
+    cid = _cve_one(body)
+
+    def change(doc, user, ctx):
+        if cvewatch.find_open(doc, cid):
+            return f"{cid} already watched"
+        old = sorted([p for p in doc["pins"] if p.get("cve") == cid], key=lambda p: str(p.get("closedAt") or ""), reverse=True)
+        if not old:
+            raise HTTPException(404, f"{cid} was never watched")
+        p = old[0]
+        for k in ("closedAt", "closedBy", "closeWhy"):
+            p.pop(k, None)
+        p["clearSince"] = None
+        if ctx:
+            now, D, A, ann = ctx
+            live = {r.get("normalizedName") for r in D["register"] if isinstance(r, dict) and r.get("status") != "Retired"}
+            cvewatch.point(p, cve.lookup(D, A, ann, [cid], "ALL", now), now, "pin", live)
+        return f"{cid} watched again"
+    return _cvewatch_write(request, change)
 
 
 @app.get("/api/q/csv")

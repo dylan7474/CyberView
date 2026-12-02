@@ -347,7 +347,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.48.0"></script>
+<script src="app.js?v=4.49.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -882,20 +882,141 @@ const UI = {
             <form class="card pad row" onsubmit="event.preventDefault(); UI.cveGo(document.getElementById('cve-q').value)" role="search">
                 <input id="cve-q" class="in" style="flex:1;min-width:240px" type="search" placeholder="e.g. CVE-2024-6387, or paste the advisory" value="${esc(ids.join(' ') || c.q)}" aria-label="CVE numbers">
                 <button class="btn primary" type="submit">${ic('b-magnifying-glass')} Look up</button>${ids.length ? ' <button class="btn" type="button" onclick="UI.cveGo(\'\')">Clear</button>' : ''}</form>`;
+        // v4.49: the watched CVEs, for the chosen team (the server keeps them and adds a point after every data change)
+        const W = StorageService.mode === 'server' ? await this.cveWatch() : null;
+        const wHTML = this.watchHTML(W);
         if (!ids.length) {
-            return head + `<div class="card pad t2 small"><p style="margin-top:0">${c.q.trim() ? '<span class="st warn">⚠ No CVE number in that text.</span> A CVE number looks like CVE-2024-6387.' : 'Up to 20 CVEs at a time.'}</p>
-                <p>For each one: every machine with it open, by team; whether <strong>⟳ Automox will patch it</strong> (and when), whether the Automox patch is <strong>⚠ blocked</strong> (reboot pending, no patch policy, agent not seen) or whether it needs <strong>${ic('b-hand')} a fix by hand</strong>. Then a machine list, a CSV, a task, or a summary to send back to the cyber team.</p></div>`;
+            return head + wHTML + `<div class="card pad t2 small"><p style="margin-top:0">${c.q.trim() ? '<span class="st warn">⚠ No CVE number in that text.</span> A CVE number looks like CVE-2024-6387.' : 'Up to 20 CVEs at a time.'}</p>
+                <p>For each one: every machine with it open, by team; whether <strong>⟳ Automox will patch it</strong> (and when), whether the Automox patch is <strong>⚠ blocked</strong> (reboot pending, no patch policy, agent not seen) or whether it needs <strong>${ic('b-hand')} a fix by hand</strong>. Then a machine list, a CSV, a task, or a summary to send back to the cyber team.</p>
+                <p style="margin-bottom:0">${ic('b-flag')} <strong>Pin</strong> a CVE to watch it, for a sprint for example: the server notes after every sync which machines were fixed, and when, and which picked it up since.</p></div>`;
         }
         if (StorageService.mode !== 'server') return head + `<div class="card pad"><span class="st warn">⚠ CVE lookup here needs the CyberView server.</span> Use the classic site's CVE Lookup page.</div>`;
         const key = ids.join(' ') + '|' + T + '|' + this.modelQ() + '|' + this.qGen;
         if (c.key !== key || !c.C) {
             const j = await this.qGet('api/q/cve?' + new URLSearchParams({ ids: ids.join(' '), team: T, model: this.modelQ() }));
-            if (!j) return head + `<div class="card pad"><span class="st warn">⚠ The server cannot answer right now${this.q.reason ? ': ' + esc(this.q.reason) : ''}.</span> Use the classic site's CVE Lookup page meanwhile.</div>`;
+            if (!j) return head + wHTML + `<div class="card pad"><span class="st warn">⚠ The server cannot answer right now${this.q.reason ? ': ' + esc(this.q.reason) : ''}.</span> Use the classic site's CVE Lookup page meanwhile.</div>`;
             c.C = j; c.key = j.updating ? '' : key; c.filter = 'all';
             if (j.updating) this.whenUpdatedCve();
             RedHat.get(ids).then(() => { if (this.view === 'cve' && c.C === j) this.render(); }).catch(() => { });
         }
-        return head + this.cveHTML(c.C);
+        return head + wHTML + this.cveHTML(c.C);
+    },
+    // ---- v4.49 Watched CVEs
+    async cveWatch(force = false) {
+        const k = this.team + '|' + this.qGen, w = this._cw;
+        if (!force && w && w.k === k && Date.now() - w.at < 30000) return w.v;
+        const v = await this.qGet('api/q/cvewatch?' + new URLSearchParams({ team: this.team }));
+        if (v) this._cwV = v;
+        if (v && !v.updating) this._cw = { k, at: Date.now(), v };
+        if (v && v.updating) this.whenUpdatedCve();
+        return v;
+    },
+    pinOf(id) { const W = this._cwV; return W ? W.pins.find(p => p.cve === id) || null : null; },
+    dateTxt(d) { return d ? new Date(String(d).length === 10 ? d + 'T12:00:00Z' : d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; },
+    // the change since pinned, in words and a symbol (never colour alone)
+    deltaTxt(first, now) {
+        if (first == null) return '<span class="muted">–</span>';
+        const d = now - first;
+        return d < 0 ? `<span class="st ok">▼ ${fmtNum(-d)} fewer</span>` : d > 0 ? `<span class="st bad">▲ ${fmtNum(d)} more</span>` : '<span class="t2">= no change</span>';
+    },
+    statusTxt(st) { return st && st.w ? `<span class="st ${st.k === 'ok' ? 'ok' : st.k === 'x' ? 'bad' : 'warn'}">${esc(st.w)}</span>` : ''; },
+    watchHTML(W) {
+        if (!W || (!W.pins.length && !W.closedCount)) return '';
+        const T = this.team, open = this.cveIds(this.cve.q).join(' ');
+        const ax = (p) => p.ax ? `⟳ ${fmtNum(p.states.will)} will patch${p.states.later ? ` · ◷ ${fmtNum(p.states.later)} later` : ''}<div class="tiny">⚠ ${fmtNum(p.states.blocked)} blocked · ${ic('b-hand')} ${fmtNum(p.states.manual)} by hand</div>` : '<span class="muted">no Automox data</span>';
+        const fixed = (p) => p.progress.gone.filter(g => g.why === 'fixed').length;
+        const rows = W.pins.map(p => `<tr class="click ${open === p.cve ? 'on' : ''}" data-c="${esc(p.cve)}" onclick="UI.cveGo(this.dataset.c)" title="Show it below" ${open === p.cve ? 'aria-current="true"' : ''}>
+            <td><span class="mono" style="font-weight:600">${open === p.cve ? '▸ ' : ''}${esc(p.cve)}</span>${p.kev ? ` <span class="st bad">${ic('b-flag')} KEV</span>` : ''}<div class="tiny muted" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(p.title)}">${esc(p.title || 'no Qualys check in our data yet')}</div>${p.note ? `<div class="tiny t2">${esc(p.note)}</div>` : ''}</td>
+            <td class="mono" style="text-align:right;font-size:18px;font-weight:700">${fmtNum(p.n)}</td>
+            <td class="small">${this.deltaTxt(p.first, p.n)}<div class="tiny muted">since ${esc(this.dateTxt(p.at))}</div></td>
+            <td class="small">${p.progress.tracked ? `<strong>✓ ${fmtNum(fixed(p))}</strong> fixed${p.progress.new.length ? `<div class="tiny">＋ ${fmtNum(p.progress.new.length)} new</div>` : ''}` : '<span class="muted">from the next sync</span>'}</td>
+            <td class="small hide-sm">${ax(p)}</td>
+            <td class="small">${p.target ? `<div class="nowrap">${esc(this.dateTxt(p.target))}</div>` : ''}${this.statusTxt(p.status) || (p.target ? '' : '<span class="muted">no target</span>')}</td>
+            <td class="small mono hide-sm nowrap">${esc(p.trend.map(fmtNum).join(' → '))}</td></tr>`).join('');
+        const closed = W.closed.length ? `<details class="pad small" style="border-top:1px solid var(--line)"><summary>Closed (${fmtNum(W.closedCount)})</summary><table class="tbl"><tbody>${W.closed.map(p => `<tr><td class="mono">${esc(p.cve)}</td><td class="t2">${esc(this.dateTxt(p.at))} → ${esc(this.dateTxt(p.closedAt))}</td><td>${esc(p.closeWhy || '')}${p.closedBy && p.closedBy !== 'automatic' ? ' (' + esc(p.closedBy) + ')' : ''}</td><td class="mono">${esc(p.trend.map(fmtNum).join(' → '))}</td><td style="text-align:right">${this.canEdit ? `<button class="btn sm" data-c="${esc(p.cve)}" onclick="UI.pinAgain(this.dataset.c)">${ic('b-arrow-counter-clockwise')} Watch again</button>` : ''}</td></tr>`).join('')}</tbody></table></details>` : '';
+        return `<div class="card mb"><div class="pad row between"><div><h2 style="margin:0">${ic('b-flag')} Watched CVEs <span class="t2" style="font-weight:400">· ${esc(T === 'ALL' ? 'all teams' : T)} · ${fmtNum(W.pins.length)}</span></h2>
+                <p class="tiny muted" style="margin:4px 0 0">Counts leave out risk-accepted machines. The server adds a point after every Qualys sync; a CVE with no machine for ${W.clearDays} days closes itself. Click a row for its machines and what was fixed since it was pinned.</p></div>
+                ${W.pins.length ? `<button class="btn" onclick="UI.watchCopy()">${ic('b-chat-circle-text')} Copy update for the cyber team</button>` : ''}</div>
+            ${W.pins.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>CVE</th><th style="text-align:right">Open now</th><th>Change</th><th>Since pinned</th><th class="hide-sm">Automox</th><th>Target</th><th class="hide-sm">Trend</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="pad t2 small" style="margin:0">Nothing watched right now.</p>'}
+            ${closed}</div>`;
+    },
+    // pin / edit / stop: the form on a CVE's card
+    pinHTML(id) {
+        const p = this.pinOf(id), can = this.canEdit;
+        const form = can ? `<div id="pinform-${esc(id)}" class="hidden row" style="margin-top:8px;align-items:flex-end">
+            <label class="small">Note (e.g. the sprint or ticket)<br><input id="pin-note-${esc(id)}" class="in" maxlength="200" style="width:240px" value="${esc(p ? p.note || '' : '')}"></label>
+            <label class="small">Target date<br><input id="pin-target-${esc(id)}" class="in" type="date" value="${esc(p ? p.target || '' : '')}"></label>
+            <button class="btn primary" data-c="${esc(id)}" onclick="UI.pinSave(this.dataset.c, this)">${ic('b-flag')} ${p ? 'Save' : 'Pin'}</button></div>` : '';
+        if (!p) return can ? `<div style="margin-top:8px"><button class="btn sm" data-c="${esc(id)}" onclick="UI.pinForm(this.dataset.c)" title="Watch it: the server notes after every sync which machines were fixed, and when">${ic('b-flag')} Pin to watch it</button></div>${form}` : '';
+        return `<div class="note" style="margin-top:8px">${ic('b-flag')} <strong>Watched</strong> since ${esc(this.dateTxt(p.at))} by ${esc(p.by || '')}${p.note ? ' · ' + esc(p.note) : ''}${p.target ? ' · target ' + esc(this.dateTxt(p.target)) : ''}
+            ${can ? ` <button class="linkbtn" data-c="${esc(id)}" onclick="UI.pinForm(this.dataset.c)">Edit</button> · <button class="linkbtn" data-c="${esc(id)}" onclick="UI.pinStop(this.dataset.c)">Stop watching</button>` : ''}</div>${form}`;
+    },
+    pinForm(id) { const f = document.getElementById('pinform-' + id); if (f) f.classList.toggle('hidden'); },
+    async pinAsk(what, body, btn) {
+        if (btn) btn.disabled = true;
+        try {
+            const r = await fetch('api/cvewatch/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'portal' }, body: JSON.stringify(body) });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.detail || j.error || 'the server refused (' + r.status + ')');
+            CveWatch.apply(j); this._cw = null; StorageService.toast(j.said || 'Saved'); this.render();
+            return j;
+        } catch (e) { StorageService.toast('Not saved: ' + e.message); if (btn) btn.disabled = false; return null; }
+    },
+    pinSave(id, btn) {
+        const note = (document.getElementById('pin-note-' + id) || {}).value || '', target = (document.getElementById('pin-target-' + id) || {}).value || '';
+        return this.pinAsk('pin', { cve: id, note: note.trim(), target }, btn);
+    },
+    pinStop(id) {
+        const why = prompt(`Stop watching ${id}? It moves to the Closed list with its history and can be watched again.\n\nWhy (optional):`, 'stopped by hand');
+        if (why === null) return;
+        return this.pinAsk('close', { cve: id, why: why.trim() || 'stopped by hand' });
+    },
+    pinAgain(id) { return this.pinAsk('reopen', { cve: id }); },
+    // the sprint view of a watched CVE: what was fixed since it was pinned (and when), what is new
+    sprintHTML(p, C) {
+        const P = p.progress, fixed = P.gone.filter(g => g.why === 'fixed'), other = P.gone.filter(g => g.why !== 'fixed');
+        const start = P.atStart, pct = start ? Math.round(100 * Math.min(fixed.length, start) / start) : 0;
+        const why = { fixed: '✓ fixed', accepted: `${ic('b-flag')} risk accepted`, retired: 'retired' };
+        const since = P.since && P.since !== p.at ? ` (machine by machine since ${esc(this.dateTxt(P.since))})` : '';
+        const row = (g) => `<tr class="click" data-n="${esc(g.name)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(g.originalName || g.name)}</span>${this.pen(g.name)}<div class="tiny muted">${esc(g.team || '')}</div></td><td class="small">${why[g.why] || esc(g.why)}</td><td class="small nowrap">${esc(this.dateTxt(g.out))}</td></tr>`;
+        return `<div class="card mt"><div class="pad"><h2 style="margin:0">${ic('b-trend-up')} Since it was pinned · ${esc(p.cve)}</h2>
+            <p class="small" style="margin:6px 0 0">Pinned ${esc(this.dateTxt(p.at))}${p.note ? ' · ' + esc(p.note) : ''}${since}: <strong>${fmtNum(start)}</strong> machine${start === 1 ? '' : 's'} then · <strong>✓ ${fmtNum(fixed.length)} fixed</strong>${other.length ? ` · ${fmtNum(other.length)} gone otherwise (risk accepted or retired)` : ''} · <strong>${fmtNum(p.n)} still open</strong>${P.new.length ? ` · <strong>＋ ${fmtNum(P.new.length)} new since</strong>` : ''}${p.target ? ' · target ' + esc(this.dateTxt(p.target)) : ''} ${this.statusTxt(p.status)}</p>
+            ${start ? `<div class="bar" role="img" aria-label="${pct}% of the machines fixed" style="margin-top:8px;height:10px;border-radius:5px;background:var(--subtle);overflow:hidden"><div style="width:${pct}%;height:100%;background:var(--ok, #16a34a)"></div></div><p class="tiny t2" style="margin:2px 0 0">${pct}% of the machines it started with are fixed</p>` : ''}
+            <div class="row" style="margin-top:10px"><button class="btn sm" onclick="UI.sprintCsv()">${ic('b-download-simple')} CSV: fixed, still open and new</button><button class="btn sm" onclick="UI.sprintCopy()">${ic('b-chat-circle-text')} Copy sprint update</button></div></div>
+            ${P.gone.length ? `<details class="pad" style="border-top:1px solid var(--line)" ${P.gone.length <= 30 ? 'open' : ''}><summary class="small"><strong>Gone since pinned (${fmtNum(P.gone.length)})</strong>, newest first</summary><div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>How</th><th>When</th></tr></thead><tbody>${P.gone.slice(0, 300).map(row).join('')}</tbody></table></div>${P.gone.length > 300 ? `<p class="tiny muted">The first 300 of ${fmtNum(P.gone.length)}: the CSV has them all.</p>` : ''}</details>` : ''}
+            ${P.new.length ? `<p class="pad small" style="margin:0;border-top:1px solid var(--line)">＋ <strong>New since pinned:</strong> ${fmtNum(P.new.length)} machine${P.new.length === 1 ? '' : 's'}, marked ＋ new in the machine list below.</p>` : ''}</div>`;
+    },
+    sprintPin() { const C = this.cve.C; if (!C || C.ids.length !== 1) return null; return this.pinOf(C.ids[0]); },
+    sprintCsv() {
+        const C = this.cve.C, p = this.sprintPin(); if (!C || !p) return;
+        const reg = new Map(StorageService.peek(StorageService.KEYS.ASSET_REGISTER).map(r => [r.normalizedName, r])), nw = new Set(p.progress.new), day = (t) => t ? String(t).slice(0, 10) : '';
+        const rows = [['Machine', 'Name in Qualys', 'Team', 'Since pinned', 'When', 'Automox', 'Next patch run', 'Why']];
+        p.progress.gone.forEach(g => rows.push([g.name, g.originalName || '', g.team || '', g.why === 'fixed' ? 'Fixed' : g.why === 'accepted' ? 'Risk accepted' : 'Retired', day(g.out), '', '', '']));
+        C.list.forEach(x => rows.push([x.name, x.originalName || '', x.team, nw.has(x.name) ? 'New since pinned' : 'Still open', '', this.CVE_W[x.state.b] || x.state.b, x.state.when ? new Date(x.state.when).toISOString().slice(0, 10) : '', x.state.why || '']));
+        this.download(`sprint-${p.cve.toLowerCase()}-${this.team === 'ALL' ? 'all-teams' : this.team.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`, this.csvText(rows), 'text/csv');
+        StorageService.toast(`Exported ${fmtNum(rows.length - 1)} machines`);
+    },
+    sprintText(p, C) {
+        const P = p.progress, fixed = P.gone.filter(g => g.why === 'fixed'), n = (b) => p.states[b] || 0;
+        const L = [`${p.cve}${p.title ? ' (' + p.title + ')' : ''}${p.note ? ' [' + p.note + ']' : ''}${this.team !== 'ALL' ? ' · ' + this.team + ' team' : ''}`,
+            `  Pinned ${this.dateTxt(p.at)}: ${P.atStart} machine${P.atStart === 1 ? '' : 's'}; fixed since ${fixed.length}; still open ${p.n}${P.new.length ? '; new since ' + P.new.length : ''}`];
+        if (p.n && p.ax) L.push(`  Automox will patch ${n('will')}${p.lastWhen ? ' by ' + App.axDay(p.lastWhen) : ''}${n('later') ? '; later ' + n('later') : ''}; blocked ${n('blocked')}; by hand ${n('manual')}`);
+        if (p.target || (p.status && p.status.w)) L.push(`  ${p.target ? 'Target ' + this.dateTxt(p.target) + ': ' : ''}${(p.status && p.status.w) || ''}`);
+        { const rh = RedHat.cache.get(p.cve); if (rh && !rh.none && !rh.error) L.push('  ' + RedHat.summary(rh)); }
+        return L.join('\n');
+    },
+    sprintCopy() {
+        const p = this.sprintPin(); if (!p) return;
+        const t = this.sprintText(p, this.cve.C) + '\n\nCounts leave out risk-accepted machines.';
+        const done = () => StorageService.toast('Update copied: paste it into your reply');
+        if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, () => prompt('Copy the update:', t)); else prompt('Copy the update:', t);
+    },
+    watchCopy() {
+        const W = this._cwV; if (!W || !W.pins.length) return;
+        const head = `Watched CVEs: CyberView ${new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}${this.team !== 'ALL' ? ' (' + this.team + ' team)' : ''}`;
+        const t = [head, ...W.pins.map(p => '\n' + this.sprintText(p)), '', 'Counts leave out risk-accepted machines.'].join('\n');
+        const done = () => StorageService.toast('Update copied: paste it into your reply');
+        if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, () => prompt('Copy the update:', t)); else prompt('Copy the update:', t);
     },
     whenUpdatedCve() { clearTimeout(this._cveT); this._cveT = setTimeout(() => { if (this.view === 'cve') { this.cve.key = ''; this.render(); } }, 4000); },
     cveGo(text) {
@@ -928,6 +1049,7 @@ const UI = {
                 <p class="small" style="margin:8px 0 0">${facts}</p>
                 ${ax ? `<p class="small" style="margin:6px 0 0"><strong>${esc(ax)}</strong></p>` : ''}
                 ${rh && !rh.none && !rh.error ? `<p class="small" style="margin:6px 0 0">${esc(RedHat.summary(rh))} <a href="https://access.redhat.com/security/cve/${esc(p.id)}" target="_blank" rel="noopener noreferrer">Red Hat's page ${ic('b-arrow-square-out')}</a></p>` : ''}
+                ${StorageService.mode === 'server' ? this.pinHTML(p.id) : ''}
                 ${notAff ? `<div class="note warn" style="margin-top:6px">${ic('b-warning')} Qualys flags ${fmtNum(notAff)} RHEL machine${notAff === 1 ? '' : 's'} on a release Red Hat says is <strong>not affected</strong>: check those findings (a back-ported fix or a false positive).</div>` : ''}</div>`;
         }).join('');
         const teams = [...L.reduce((m, x) => m.set(x.team, (m.get(x.team) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]);
@@ -953,7 +1075,8 @@ const UI = {
         const qHTML = C.qinfo.length ? `<div class="card"><div class="pad"><h2 style="margin:0">Qualys checks for ${C.ids.length === 1 ? 'it' : 'them'}</h2></div><div class="scroll"><table class="tbl"><tbody>${C.qinfo.map(q => `<tr class="click" data-k="${esc(q.qid)}" onclick="UI.openFix(this.dataset.k)" title="How to fix it"><td class="mono small t2" style="width:1%">${esc(q.qid)}</td><td>${esc(q.title)}${q.exploited ? ` <span class="st bad">${ic('b-flag')} exploited</span>` : ''}</td><td class="small t2">${q.patchable ? 'patch exists' : 'no patch (configuration or end of life)'}</td><td class="mono small" style="text-align:right">${fmtNum(q.open)} open</td></tr>`).join('')}</tbody></table></div></div>` : '';
         const shown = f === 'all' ? L : L.filter(x => x.state.b === f);
         const chip = (k, v) => v || k === 'all' ? `<button aria-pressed="${f === k}" onclick="UI.cveFilt('${k}')">${k === 'all' ? 'All' : this.cveSt(k)} <span class="mono">${fmtNum(v)}</span></button>` : '';
-        const row = (x) => `<tr class="click" data-n="${esc(x.name)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(x.originalName || x.name)}</span>${this.pen(x.name)}<div class="tiny muted">${esc(x.team)} · ${esc(x.service || 'Unclassified')} · ${esc(String(x.os || '').slice(0, 40))}</div></td>
+        const nw = new Set((this.sprintPin() || { progress: { new: [] } }).progress.new);
+        const row = (x) => `<tr class="click" data-n="${esc(x.name)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(x.originalName || x.name)}</span>${this.pen(x.name)}${nw.has(x.name) ? ' <span class="chip" title="Picked it up after it was pinned">＋ new since pinned</span>' : ''}<div class="tiny muted">${esc(x.team)} · ${esc(x.service || 'Unclassified')} · ${esc(String(x.os || '').slice(0, 40))}</div></td>
             <td class="small">${x.tier ? 'Tier ' + x.tier : '<span class="st warn">? not set</span>'}<div class="tiny muted">${esc(x.exposure)}</div></td>
             <td>${x.pm <= 4 ? this.pBadge(x.pm) : ''}</td>
             <td class="small"><strong>${this.cveSt(x.state.b)}</strong>${x.state.when ? ' · ' + esc(day(x.state.when)) : ''}<div class="tiny muted">${esc(x.state.why || '')}${x.state.approx ? ' ≈' : ''}${x.state.policy ? ' · ' + esc(x.state.policy) : ''}</div></td>
@@ -965,7 +1088,8 @@ const UI = {
         const axOnly = C.axOnly.length ? `<div class="card mt"><div class="pad"><h2 style="margin:0">Automox has a waiting patch, Qualys has not flagged it (${fmtNum(C.axOnly.length)})</h2><p class="tiny muted" style="margin:4px 0 0">Not scanned since, or Qualys checks it differently. Worth including. In the Machine list and CSV.</p></div>
             <div class="scroll"><table class="tbl"><tbody>${C.axOnly.slice(0, 300).map(a => `<tr class="click" data-n="${esc(a.name)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(a.originalName || a.name)}</span>${this.pen(a.name)}<div class="tiny muted">${esc(a.team)}</div></td><td class="small">${a.when ? '⟳ next patch run ' + esc(day(a.when)) : '⚠ ' + esc(a.why)}</td><td class="small mono hide-sm">${esc(a.pkgs.slice(0, 3).join(', '))}</td></tr>`).join('')}</tbody></table></div></div>` : '';
         const unm = C.axUnmatched.length ? `<p class="small t2">Also ${fmtNum(C.axUnmatched.length)} Automox device${C.axUnmatched.length === 1 ? '' : 's'} not in the register with a waiting patch for it: ${esc(C.axUnmatched.slice(0, 8).map(a => a.name).join(', '))}${C.axUnmatched.length > 8 ? '…' : ''}.</p>` : '';
-        return `${this.updNote(C)}<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px">${cards}</div>${tiles}
+        const sp = this.sprintPin();
+        return `${this.updNote(C)}<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px">${cards}</div>${sp ? this.sprintHTML(sp, C) : ''}${tiles}
             ${notes.length ? `<div class="small t2">${notes.map(t => `<p style="margin:4px 0">${esc(t)}</p>`).join('')}</div>` : ''}${acts}${qHTML ? qHTML + '<div class="mt"></div>' : ''}${table}${axOnly}${unm}`;
     },
     // every machine (never only those shown): risk-accepted machines are never in the answer

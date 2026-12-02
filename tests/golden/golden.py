@@ -14,6 +14,7 @@ fixture/net.json, so the same code always gives the same numbers. Exit code 0 = 
 import argparse
 import asyncio
 import json
+import time
 import os
 import ssl
 import sys
@@ -432,6 +433,35 @@ async def server(url, update, user, password):
                         print(f"     {k} fam={fam}: browser {want['total']} rows {want['counts']}, server {sw.get('totalFixes') if isinstance(sw, dict) else st} rows {sw.get('counts') if isinstance(sw, dict) else ''}")
         print(f"  {'PASS' if not bad else 'FAIL'} server work = browser work for {t}: {len(presets)} models, {len(bwork['vec'][t + '|cyberview'])} findings (priority, score, due, why, Automox plan) and the Work list rows{': ' + ', '.join(bad) if bad else ''}")
         ok &= not bad
+    # v4.49 Watched CVEs end to end: pin the most common CVE, its counts = the lookup's for every team; then a machine's
+    # findings for it are marked Fixed (as a Qualys sync would) and the server, after its rebuild, lists it as fixed since pinned
+    cid = lookups[0][0]
+    st, r = api.call("POST", "/api/cvewatch/pin", {"cve": cid, "note": "golden sprint"})
+    wbad = [] if st == 200 else [f"pin {st}"]
+    for t in teams:
+        st, W = api.call("GET", f"/api/q/cvewatch?team={urllib.request.quote(t)}")
+        st2, C = api.call("GET", f"/api/q/cve?ids={cid}&team={urllib.request.quote(t)}")
+        p = next((x for x in (W or {}).get("pins", []) if x["cve"] == cid), None) if st == 200 else None
+        if not p or st2 != 200 or p["n"] != C["machines"] or p["first"] != C["machines"] or p["progress"]["atStart"] != C["machines"] or p["states"] != C["states"]:
+            wbad.append(f"{t}: watch {p and p['n']}/{p and p['first']}/{p and p['progress']['atStart']} vs lookup {C.get('machines') if isinstance(C, dict) else st2}")
+    st, C = api.call("GET", f"/api/q/cve?ids={cid}&team=ALL")
+    gone = C["list"][0]["name"] if st == 200 and C["list"] else None
+    if gone:
+        st, alld = api.call("GET", "/api/vuln/detections")
+        mine = [dict(d, status="Fixed") if str(d["qid"]) in C["qids"] else d for d in alld if d["asset"] == gone]
+        api.call("POST", "/api/vuln/merge", {"assets": [gone], "detections": mine})
+        p = None
+        for _ in range(60):
+            st, W = api.call("GET", "/api/q/cvewatch?team=ALL")
+            p = next((x for x in (W or {}).get("pins", []) if x["cve"] == cid), None)
+            if p and not W.get("updating") and any(g["name"] == gone for g in p["progress"]["gone"]):
+                break
+            time.sleep(1)
+        g = next((g for g in (p or {}).get("progress", {}).get("gone", []) if g["name"] == gone), None)
+        if not g or g["why"] != "fixed" or p["n"] != C["machines"] - 1 or p["trend"][-2:] != [C["machines"], C["machines"] - 1]:
+            wbad.append(f"after the fix: {gone} {g}, open {p and p['n']} (was {C['machines']}), trend {p and p['trend']}")
+    print(f"  {'PASS' if not wbad else 'FAIL'} Watched CVEs: {cid} pinned, its counts = the lookup's for every team; {gone} marked fixed, and after the server's rebuild it is listed as fixed since pinned with a new point{': ' + '; '.join(wbad) if wbad else ''}")
+    ok &= not wbad
     ok &= compare("both sites, signed in to the server", got, here("expected", "pages-server.json"), update)
     if errors:
         print("  page errors:", *errors[:8], sep="\n    ")

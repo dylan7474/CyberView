@@ -94,5 +94,53 @@ w = cve.lookup(D2, A2, rules.annotate(D2, NOW), ["CVE-2026-0001"], "Ops", NOW)["
 check("with the weekly policy: Automox will patch at its next run (within 7 days)", (w["state"]["b"], w["state"].get("when"), w["state"].get("policy")) == ("will", rules.to_ms("2026-11-29T22:00:00Z"), "Weekly"), w["state"])
 L = cve.lookup(D2, A2, rules.annotate(D2, NOW), ["CVE-2026-0001"], "Ops", NOW - 7 * rules.DAY)["list"][0]
 check("a run after the next 7 days: will patch later, not blocked", L["state"]["b"] == "later" and "after the next 7 days" in L["state"]["why"], L["state"])
+
+# v4.49 Watched CVEs: the points, machine by machine progress, auto-close and the target date (server/cvewatch.py)
+import cvewatch  # noqa: E402
+live = {r["normalizedName"] for r in register if r.get("status") != "Retired"}
+H = 3600000
+p = {"cve": "CVE-2026-0001", "note": "sprint 12", "target": "2026-12-15", "by": "dj", "at": cvewatch.iso(NOW), "hist": []}
+C0 = cve.lookup(D, None, rules.annotate(D, NOW), ["CVE-2026-0001"], "ALL", NOW)
+check("pinning records the first point and every machine open then", cvewatch.point(p, C0, NOW, "pin", live) and p["hist"][-1]["open"] == 2 and sorted(p["m"]) == ["a", "x"] and p["mFrom"] == p["at"], p)
+check("the same answer an hour later adds no point", not cvewatch.point(p, C0, NOW + H, "sync", live) and len(p["hist"]) == 1, p["hist"])
+check("the same answer a day later adds one (the trend shows the days)", cvewatch.point(p, C0, NOW + 21 * H, "sync", live) and len(p["hist"]) == 2, p["hist"])
+# a is fixed, x is risk-accepted, b picks it up
+dets2 = [dict(d) for d in dets]
+dets2[0]["status"] = dets2[1]["status"] = "Fixed"
+dets2.append({"k": "b|1|tcp|0", "asset": "b", "qid": "1", "status": "ACTIVE", "sev": 5, "cves": ["CVE-2026-0001"]})
+reg2 = [dict(r, riskStatus="Risk Accepted") if r["normalizedName"] == "x" else r for r in register]
+D3 = {**D, "dets": dets2, "register": reg2}
+T1 = NOW + 2 * 86400000
+C1 = cve.lookup(D3, None, rules.annotate(D3, T1), ["CVE-2026-0001"], "ALL", T1)
+check("after the sync: the change is recorded", cvewatch.point(p, C1, T1, "sync", live) and p["hist"][-1]["open"] == 1, p["hist"][-1])
+check("machine by machine: a fixed (with the day), x risk accepted, b new", (p["m"]["a"].get("out"), p["m"]["a"].get("why"), p["m"]["x"].get("why"), p["m"]["b"].get("in")) == (cvewatch.iso(T1), "fixed", "accepted", cvewatch.iso(T1)), p["m"])
+regm = {r["normalizedName"]: r for r in reg2}
+P = cvewatch.progress(p, C1, regm, "ALL")
+check("the sprint view: 2 at the start, a fixed, x gone otherwise, b new", (P["atStart"], [(g["name"], g["why"]) for g in P["gone"]], P["new"]) == (2, [("x", "accepted"), ("a", "fixed")], ["b"]), P)
+P2 = cvewatch.progress(p, C1, regm, "Other")
+check("the sprint view for one team: only its machines", (P2["atStart"], [g["name"] for g in P2["gone"]], P2["new"]) == (1, ["x"], []), P2)
+check("the trend for a team, from each point's team counts", cvewatch.trend(p, "Ops") == [1] and cvewatch.trend(p, "ALL") == [2, 1], (cvewatch.trend(p, "Ops"), cvewatch.trend(p, "ALL")))
+# a comes back
+dets3 = [dict(d) for d in dets2]; dets3[0]["status"] = "ACTIVE"
+D4 = {**D3, "dets": dets3}
+T2 = T1 + 86400000
+cvewatch.point(p, cve.lookup(D4, None, rules.annotate(D4, T2), ["CVE-2026-0001"], "ALL", T2), T2, "sync", live)
+check("a machine open again after it was fixed: back in, marked as back", "out" not in p["m"]["a"] and p["m"]["a"].get("back") == cvewatch.iso(T2), p["m"]["a"])
+st = cvewatch.status(p, C1, T1)
+check("the target date: not patched by Automox before then = at risk, in words", st["k"] == "a" and st["w"].startswith("⚠ At risk: 1"), st)
+check("after the target date: missed", cvewatch.status(p, C1, rules.to_ms("2026-12-16T00:00:00Z"))["w"] == "✖ Missed: 1 still open")
+# nothing open for 7 days: closes itself
+q = {"cve": "CVE-2000-0001", "at": cvewatch.iso(NOW), "hist": []}
+CN = cve.lookup(D, None, rules.annotate(D, NOW), ["CVE-2000-0001"], "ALL", NOW)
+cvewatch.point(q, CN, NOW, "pin", live)
+cvewatch.point(q, CN, NOW + 6 * 86400000, "sync", live)
+check("no machine for 6 days: still open", not q.get("closedAt") and q.get("clearSince") == cvewatch.iso(NOW), q)
+cvewatch.point(q, CN, NOW + 7 * 86400000 + H, "sync", live)
+check("no machine for over 7 days: closes itself, saying why", q.get("closedBy") == "automatic" and "7 days" in q.get("closeWhy", ""), q)
+check("cleared, in words", cvewatch.status(q, CN, NOW)["w"].startswith("✓ Cleared"))
+old = {"cve": "CVE-2026-0001", "at": "2026-11-01T00:00:00.000Z", "hist": [{"t": "2026-11-01T00:00:00.000Z", "open": 5, "byTeam": {"Ops": 5}}]}
+cvewatch.point(old, C0, NOW, "sync", live)
+P3 = cvewatch.progress(old, C0, {r["normalizedName"]: r for r in register}, "ALL")
+check("a pin from before v4.49: machine by machine from the server's first look, those machines count as the start, not new", old["mFrom"] == cvewatch.iso(NOW) and P3["atStart"] == 2 and P3["new"] == [], (old.get("mFrom"), P3))
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)

@@ -332,7 +332,7 @@ def lookup(D, A, ann, ids, team, now, base=None, M=None):
     lst = sorted(rows.values(), key=lambda x: (STATE_ORDER[x["state"]["b"]], x["p"], x["tier"] or 2, x["name"].lower(), x["name"]))
     kev = {c: D["kevInfo"].get(c) for c in ids if c in D["kevInfo"]}
     return {"ids": ids, "team": team, "list": lst, "per": per, "qinfo": qinfo, "axOnly": ax_only, "axUnmatched": ax_unm, "fixed": len(fixed),
-            "stale": stale, "never": never, "hidden": hidden, "ax": bool(A), "days": plan_days, "staleDays": stale_days, "qids": list(hits), "kev": kev}
+            "stale": stale, "never": never, "hidden": hidden, "hiddenSet": hm.union(*hid_by.values()) if hid_by else set(hm), "ax": bool(A), "days": plan_days, "staleDays": stale_days, "qids": list(hits), "kev": kev}
 
 
 _BYK = {"found": None, "m": None}

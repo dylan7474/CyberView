@@ -149,6 +149,14 @@ ed.call("PUT", "/api/collections/gov_asset_register", {"baseRevision": None, "da
 st, hist = admin.call("GET", "/api/history?record=host-0")
 ch = [h for h in hist if h["record"] == "host-0" and h["action"] == "change"]
 check("history records who changed the owner", ch and ch[0]["user"] == "ed1" and ch[0]["changes"]["owner"]["to"] == "Platform", hist[:3])
+# v4.55 the machine investigation reads the same change log, plus Fixed findings for the period chosen and its risk acceptances
+st, mi = admin.call("GET", "/api/q/machine?name=host-0&fixed=0")
+if st == 200:
+    check("investigation: the machine's history, fixed findings and acceptances come with it", any(h["user"] == "ed1" and h["action"] == "change" for h in mi["history"]) and isinstance(mi["fixed"], list) and isinstance(mi["acceptances"], list) and mi["fixedDays"] == 0, {k: mi.get(k) for k in ("history", "fixedDays")})
+    st2, m2 = admin.call("GET", "/api/q/machine?name=host-0")
+    check("investigation: without fixed= the answer stays as small as before", st2 == 200 and "history" not in m2 and "fixed" not in m2)
+else:
+    print("NOTE investigation: /api/q/machine answered", st, "(no findings data yet on this stack); the golden run checks it")
 st, hist = admin.call("GET", "/api/history?user=ed1&collection=gov_asset_register")
 check("history: added and removed", {h["action"] for h in hist} >= {"add", "change", "remove"}, [h["action"] for h in hist])
 big = [{"normalizedName": f"b{i}"} for i in range(700)]

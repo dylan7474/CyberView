@@ -35,7 +35,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.54.1"
+VERSION = "4.55.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -956,10 +956,31 @@ def q_fix(key: str, team: str = "ALL", model: str = "", at: str = ""):
 
 
 @app.get("/api/q/machine")
-def q_machine(name: str, model: str = "", at: str = ""):
-    """Everything open on one machine (risk-accepted machines included), its Automox device and which sources see it."""
+def q_machine(name: str, model: str = "", at: str = "", fixed: int = -1):
+    """Everything open on one machine (risk-accepted machines included), its Automox device and which sources see it.
+    v4.55 (the machine investigation): fixed=N adds the findings Qualys marked Fixed in the last N days (0 = all), and the
+    machine's risk acceptances and change history."""
+    extra = {}
     with conn_ctx() as c, c.cursor() as cur:
         now, D, A, base, upd = _q_ctx(cur, at)
+        if fixed >= 0:
+            q, args = "SELECT doc FROM findings WHERE asset=%s AND UPPER(status)='FIXED'", [name]
+            cur.execute(q, args)
+            cut = now - fixed * 86400000 if fixed > 0 else None
+            fx = []
+            for (doc,) in cur.fetchall():
+                d = json.loads(doc)
+                t = rules.to_ms(d.get("last") or d.get("first"))
+                if cut is not None and (t is None or t < cut):
+                    continue
+                qq = D["qmap"].get(str(d.get("qid"))) or {}
+                fx.append({"qid": str(d.get("qid")), "title": qq.get("title") or "", "sev": d.get("sev"), "port": d.get("port") or "", "first": d.get("first") or "", "last": d.get("last") or "",
+                           "cves": (d.get("cves") or [])[:5]})
+            fx.sort(key=lambda x: x["last"], reverse=True)
+            cur.execute("SELECT at, user, collection, action, changes FROM change_log WHERE record_key=%s ORDER BY id DESC LIMIT 300", (name,))
+            hist = [{"at": a_.isoformat(), "user": u, "collection": co, "action": ac, "changes": json.loads(ch) if ch else None} for a_, u, co, ac, ch in cur.fetchall()]
+            extra = {"fixed": fx[:2000], "fixedTotal": len(fx), "fixedDays": fixed, "history": hist,
+                     "acceptances": [x for x in (D.get("acceptances") or []) if isinstance(x, dict) and x.get("asset") == name]}
     M = _q_model(D, model)
     items = _q_items(D, base, "ALL", now, M, official=False, asset=name)
     plan = {d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None
@@ -972,13 +993,16 @@ def q_machine(name: str, model: str = "", at: str = ""):
         if dv:
             pend = A["pendBy"].get(str(dv.get("id"))) or []
             dev = {"lastSeen": dv.get("lastSeen"), "pending": len(pend), "names": [p.get("n", "") + (" " + p.get("v") if p.get("v") else "") for p in pend[:10]],
-                   "needsReboot": bool(dv.get("needsReboot")), "compliant": dv.get("compliant")}
+                   "needsReboot": bool(dv.get("needsReboot")), "compliant": dv.get("compliant"),
+                   "all": [{"n": p.get("n", ""), "v": p.get("v") or "", "sev": p.get("sev") or "", "cves": len(p.get("cves") or []), "kev": bool(p.get("kev")), "reboot": bool(p.get("reboot")),
+                            "ignored": bool(p.get("ignored")), "deferred": p.get("deferred") or ""} for p in pend[:500]] if fixed >= 0 else None,
+                   "os": dv.get("os") or "", "name": dv.get("name") or "", "how": x.get("how") or ""}
         dev = dev or {"none": x.get("how") or "no agent"}
     org = D["org"]
     So = {"teams": ["Infrastructure", "Corporate IT", "Network", "Security"], "mainTeam": "Infrastructure", **(org if isinstance(org.get("teams"), list) else {})}
     auto = {str(t).lower() for t in (D["statusStored"].get("automoxTeams") or [So.get("mainTeam") or (So["teams"][0] if So.get("teams") else "Unknown")])}
     seen = work.missing_for(r, D["scans"], A, A["match"] if A else {}, D["statusStored"], auto, now)
-    out = {"at": now, "updating": upd, "preset": M["preset"], "machine": r, "findings": len(items), "rows": [work.row_out(g) for g in G], "automox": A is not None, "device": dev, "seen": seen}
+    out = {"at": now, "updating": upd, "preset": M["preset"], "machine": r, "findings": len(items), "rows": [work.row_out(g) for g in G], "automox": A is not None, "device": dev, "seen": seen, **extra}
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 

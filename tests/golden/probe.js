@@ -174,6 +174,18 @@
             await UI.openMachine(m);
             const mt = document.getElementById('page').innerText;
             out.machine = /Could not show/.test(mt) ? 'error: ' + mt.slice(0, 200) : !location.hash.startsWith('#machine/') ? 'not a page: ' + location.hash : /Open findings \(\d+\)/.test(mt) ? 'ok' : 'no findings';
+            // v4.55 the investigation: five checks in words, five tabs, every open fix listed and in the CSV, a summary, the lookup box
+            if (out.machine === 'ok') { const ib = [], V = UI._inv;
+                if (document.querySelectorAll('#page .inv-checks .card').length !== 5) ib.push(document.querySelectorAll('#page .inv-checks .card').length + ' checks');
+                if (![...document.querySelectorAll('#page .inv-checks .st')].every(x => /^[✓⚠✖–]/.test(x.textContent.trim()))) ib.push('a check without its symbol');
+                if (document.querySelectorAll('#page [data-itab]').length !== 5) ib.push('tabs');
+                if (!V || document.querySelectorAll('#inv-open tbody tr.click').length !== V.groups.length) ib.push(`open table ${document.querySelectorAll('#inv-open tbody tr.click').length} of ${V ? V.groups.length : '?'}`);
+                { const got = []; const dl = UI.download; UI.download = (name, text) => got.push(text); try { UI.invCsv('open'); } finally { UI.download = dl; }
+                  const n = got[0] ? got[0].replace(/^\ufeff/, '').trim().split(/\r?\n/).length - 1 : -1; if (V && n < V.groups.length) ib.push(`CSV ${n} of ${V.groups.length}`); }
+                if (!V || !UI.invSummary().includes(V.r.originalName || V.name)) ib.push('summary');
+                if (UI.canEdit && !document.querySelector('#page .dhead .pen')) ib.push('no ✎');
+                if (!document.querySelector('#page [data-ipanel="fixed"] select')) ib.push('no period choice');
+                if (ib.length) out.machine = 'investigation: ' + ib.join(', '); }
             // ← Back goes to the fix, then to the Work list
             UI.back(); await new Promise(r => setTimeout(r, 600)); await UI.render();
             if (UI.view !== 'fix') out.machine += ', Back went to ' + UI.view;

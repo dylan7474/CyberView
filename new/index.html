@@ -247,6 +247,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .mfpop .vals label:hover { background: var(--subtle); }
 .mfpop .vals .n { margin-left: auto; color: var(--text2); font-family: ui-monospace, monospace; font-size: 12px; }
 .print-only { display: none; }
+button.pcard { text-align: left; font: inherit; color: inherit; cursor: pointer; width: 100%; }
+button.pcard.on { outline: 3px solid var(--ink, #111); outline-offset: -3px; }
 @media print {
   body.inv-printing header, body.inv-printing nav.steps, body.inv-printing .no-print, body.inv-printing #nx-foot, body.inv-printing .dhead .row, body.inv-printing .pen, body.inv-printing .fbtn { display: none !important; }
   body.inv-printing .inv-panel[hidden] { display: grid !important; }
@@ -373,7 +375,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.55.0"></script>
+<script src="app.js?v=4.56.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -693,8 +695,8 @@ const UI = {
         } catch (e) { console.warn('[new] server pages', e); this.q.state = 'unavailable'; return null; }
     },
     modelQ(M = this.saved) { return JSON.stringify({ preset: M.preset, days: M.days, custom: M.custom, epssCut: M.epssCut }); },
-    async qWork({ team = this.team, model = this.saved, fam = this.work.fam !== false, p = 'ALL', kev = false, overdue = false, q = '', shown = 40 } = {}) {
-        const u = 'api/q/work?' + new URLSearchParams({ team, model: this.modelQ(model), fam: fam ? 1 : 0, p, kev: kev ? 1 : 0, overdue: overdue ? 1 : 0, q, shown });
+    async qWork({ team = this.team, model = this.saved, fam = this.work.fam !== false, p = 'ALL', kev = false, overdue = false, q = '', shown = 40, f = null } = {}) {
+        const u = 'api/q/work?' + new URLSearchParams({ team, model: this.modelQ(model), fam: fam ? 1 : 0, p, kev: kev ? 1 : 0, overdue: overdue ? 1 : 0, q, shown, ...(f && Object.keys(f).length ? { f: JSON.stringify(f) } : {}) });
         if (this._wc && this._wc.u === u && this._wc.gen === this.qGen && Date.now() - this._wc.at < 30000) return this._wc.v;      // one answer per draw
         const j = await this.qGet(u);
         if (!j) return null;
@@ -912,16 +914,16 @@ const UI = {
     MLABEL: { machine: 'Machine', team: 'Team', service: 'Service', tier: 'Tier', exposure: 'Exposure', environment: 'Environment', os: 'OS', automox: 'Automox', seen: 'Last seen' },
     MORDER: { seen: ['In the last 7 days', '8–30 days ago', '31–90 days ago', 'Over 90 days ago', 'Never'] },
     mfAll() {
-        if (!this.mach.f) { let o = {}; try { o = JSON.parse(localStorage.getItem('cyberview.new.mfilter') || '{}') || {}; } catch (e) { } this.mach.f = { needs: o.needs || {}, ours: o.ours || {}, inv: o.inv || {} }; }
+        if (!this.mach.f) { let o = {}; try { o = JSON.parse(localStorage.getItem('cyberview.new.mfilter') || '{}') || {}; } catch (e) { } this.mach.f = { needs: o.needs || {}, ours: o.ours || {}, inv: o.inv || {}, work: o.work || {} }; }
         return this.mach.f;
     },
     mfSet(tab, key, f) {
         const A = this.mfAll(); if (f) A[tab][key] = f; else delete A[tab][key];
         try { localStorage.setItem('cyberview.new.mfilter', JSON.stringify(A)); } catch (e) { }
-        this.mach.shown = 150; this.mfClose(); if (tab === 'inv') this.invPaint(); else this.render();
+        this.mach.shown = 150; this.work.shown = 40; this.mfClose(); if (tab === 'inv') this.invPaint(); else this.render();
     },
     // v4.55: the same ▾ filters for the machine investigation's findings (tab 'inv'); else a machine list
-    mfDef(tab) { return tab === 'inv' ? { cols: this.ICOLS, col: (k, g) => this.icol(k, g), label: this.ILABEL, order: this.IORDER } : { cols: this.MCOLS, col: (k, r, G) => this.mcol(k, r, G), label: this.MLABEL, order: this.MORDER }; },
+    mfDef(tab) { if (tab === 'work') return { cols: this.WCOLS, label: this.WLABEL, order: this.WORDER }; return tab === 'inv' ? { cols: this.ICOLS, col: (k, g) => this.icol(k, g), label: this.ILABEL, order: this.IORDER } : { cols: this.MCOLS, col: (k, r, G) => this.mcol(k, r, G), label: this.MLABEL, order: this.MORDER }; },
     mfPass(f, key, r, G, tab) {
         if (tab === 'inv') { const v = this.icol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) || (key === 'fix' && [r.qid, ...(r.qids || []), r.cve].some(x => String(x || '').toLowerCase().includes(f.q.toLowerCase()))) : f.vals.includes(v); }
         if (f.q !== undefined) { const v = this.mcol(key, r, G).toLowerCase(), q = f.q.toLowerCase(); return v.includes(q) || (key === 'machine' && String(r.normalizedName).includes(q)) || (key === 'os' && String(r.os || '').toLowerCase().includes(q)); }
@@ -959,15 +961,16 @@ const UI = {
             ${shown.map(r => `<tr>${can ? `<td><input type="checkbox" data-n="${esc(r.normalizedName)}" ${sel.has(r.normalizedName) ? 'checked' : ''} onchange="UI.bulkPick(this.dataset.n, this.checked)" aria-label="Tick ${esc(r.originalName || r.normalizedName)}"></td>` : ''}${cols.map(k => cell(k, r)).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + (can ? 1 : 0)}" class="empty">${base.length ? 'No machine matches these filters.' : '✓ None: nothing to put right here.'}</td></tr>`}
             </tbody></table></div>${list.length > shown.length ? `<p class="pad small muted row">Showing ${fmtNum(shown.length)} of ${fmtNum(list.length)}. <button class="btn sm" onclick="UI.mach.shown+=150; UI.render()">Show 150 more</button><button class="btn sm" onclick="UI.mach.shown=1e9; UI.render()">Show all ${fmtNum(list.length)}</button></p>` : ''}</div>`;
     },
-    mfClear(tab) { const A = this.mfAll(); A[tab] = {}; try { localStorage.setItem('cyberview.new.mfilter', JSON.stringify(A)); } catch (e) { } this.mach.shown = 150; if (tab === 'inv') this.invPaint(); else this.render(); },
+    mfClear(tab) { const A = this.mfAll(); A[tab] = {}; try { localStorage.setItem('cyberview.new.mfilter', JSON.stringify(A)); } catch (e) { } this.mach.shown = 150; this.work.shown = 40; if (tab === 'inv') this.invPaint(); else this.render(); },
     mfClose() { const p = document.getElementById('mfpop'); if (p) p.remove(); document.removeEventListener('mousedown', this._mfOut, true); },
     // the ▾ menu of a column: tick the values to keep (counts are of the machines the other filters leave), or type text
     mfOpen(tab, key, btn) {
         this.mfClose();
-        const C = tab === 'inv' ? this._it : this._mt; if (!C) return;
-        const Df = this.mfDef(tab), LB = Df.label;
-        const F = this.mfAll()[tab][key], rows = this.mfApply(C.pre, tab, C.G, key);
-        const cnt = new Map(); rows.forEach(r => { const v = Df.col(key, r, C.G); cnt.set(v, (cnt.get(v) || 0) + 1); });
+        const C = tab === 'inv' ? this._it : tab === 'work' ? this._wfac : this._mt; if (!C) return;
+        const Df = this.mfDef(tab), LB = Df.label, F = this.mfAll()[tab][key];
+        let cnt;
+        if (tab === 'work') cnt = new Map(Object.entries(C[key] || {}));          // counts from the whole list (the server's facets)
+        else { const rows = this.mfApply(C.pre, tab, C.G, key); cnt = new Map(); rows.forEach(r => { const v = Df.col(key, r, C.G); cnt.set(v, (cnt.get(v) || 0) + 1); }); }
         if (F && F.vals) F.vals.forEach(v => { if (!cnt.has(v)) cnt.set(v, 0); });
         const ord = Df.order[key];
         const vals = [...cnt].sort((a, b) => ord ? ord.indexOf(a[0]) - ord.indexOf(b[0]) : (b[1] - a[1]) || a[0].localeCompare(b[0]));
@@ -1609,27 +1612,46 @@ const UI = {
         return m;
     },
     tasksFor(g, tasks = this.tasksByQid()) { return [...new Map(g.qids.flatMap(q => tasks.get(q) || []).map(t => [t.id, t])).values()]; },
+    // v4.56 the Work list's ▾ column filters: each column's values in words (server/work.py col_vals is the same). A row
+    // passes a column when any of its values is ticked; the ▾ counts come from the whole list, not the rows on screen.
+    WCOLS: ['p', 'exploited', 'automox', 'due'],
+    WLABEL: { p: 'Priority', exploited: 'Exploited', automox: 'Automox', due: 'Due' },
+    WORDER: { p: ['P1', 'P2', 'P3', 'P4', 'P5'], exploited: ['⚑ Known exploited (CISA KEV)', '⚑ Exploited (threat intel)', 'Not known exploited'], automox: ['⟳ Automox will patch', '⚠ Automox blocked', 'By hand', '✓ Installed', '– No Automox plan'], due: ['✖ Overdue', 'Within 7 days', '8–30 days', 'Later', 'No due date'] },
+    wVals(g, now, plan) {
+        const d = g.due || 0, days = (d - now) / 864e5;
+        const ax = plan ? [['will', '⟳ Automox will patch'], ['blocked', '⚠ Automox blocked'], ['manual', 'By hand'], ['done', '✓ Installed']].filter(([b]) => g.ax && g.ax[b]).map(x => x[1]) : [];
+        return { p: ['P' + g.p], exploited: [g.kev ? '⚑ Known exploited (CISA KEV)' : g.exploited ? '⚑ Exploited (threat intel)' : 'Not known exploited'], automox: ax.length ? ax : ['– No Automox plan'],
+                 due: [g.overdue ? '✖ Overdue' : !d ? 'No due date' : days <= 7 ? 'Within 7 days' : days <= 30 ? '8–30 days' : 'Later'] };
+    },
+    wFilter(rows, F, now, plan) {
+        const f = Object.fromEntries(Object.entries(F || {}).filter(([k, v]) => this.WCOLS.includes(k) && v && v.vals && v.vals.length).map(([k, v]) => [k, new Set(v.vals)]));
+        const V = rows.map(g => [g, this.wVals(g, now, plan)]), ok = (vs, skip) => Object.keys(f).every(k => k === skip || vs[k].some(x => f[k].has(x)));
+        const facets = {}; for (const k of this.WCOLS) { const c = {}; V.forEach(([, vs]) => { if (ok(vs, k)) vs[k].forEach(x => { c[x] = (c[x] || 0) + 1; }); }); facets[k] = c; }
+        return { rows: V.filter(([, vs]) => ok(vs, null)).map(x => x[0]), facets };
+    },
+    wQuery() { const F = this.mfAll().work; return Object.fromEntries(Object.entries(F).filter(([k, v]) => this.WCOLS.includes(k) && v.vals).map(([k, v]) => [k, v.vals])); },
+    wCard(p) { const F = this.mfAll().work.p, only = F && F.vals && F.vals.length === 1 && F.vals[0] === 'P' + p; this.mfSet('work', 'p', only ? null : { vals: ['P' + p] }); },
     async vWork() {
         const D = await this.load();
         const W = this.work, P = PriorityModel.preset(this.saved.preset);
         let shown, nShown, cnt, od, who = null;
         if (D.lean) {
-            const w = await this.qWork({ fam: W.fam !== false, p: W.p, kev: W.kev, overdue: W.overdue, q: W.q.trim(), shown: W.shown });
+            const w = await this.qWork({ fam: W.fam !== false, q: W.q.trim(), shown: W.shown, f: this.wQuery() });
             if (!w) { this.stale = true; return this.vWork(); }          // the server stopped answering: the old way
-            shown = w.rows; nShown = w.filtered; cnt = (p) => w.counts[p]; od = w.overdueFixes; who = w.whoFixes; this._overdue = od; this._ww = w;
+            shown = w.rows; nShown = w.filtered; cnt = (p) => w.counts[p]; od = w.overdueFixes; who = w.whoFixes; this._overdue = od; this._ww = w; this._wfac = w.facets || {};
         } else {
             let groups = this.groups(this.scored(this.saved));
             const all = groups;
-            if (W.p !== 'ALL') groups = groups.filter(g => g.p <= +W.p);
-            if (W.kev) groups = groups.filter(g => g.exploited);
-            if (W.overdue) groups = groups.filter(g => g.overdue);
             const q = W.q.trim().toLowerCase();
             if (q) groups = groups.filter(g => g.title.toLowerCase().includes(q) || g.qids.some(x => x.includes(q)) || g.cve.toLowerCase().includes(q) || [...g.machines].some(n => n.toLowerCase().includes(q)) || (g.members || []).some(x => x.title.toLowerCase().includes(q)));
+            { const r = this.wFilter(groups, this.mfAll().work, Demo.now(), !!this.data.plan); groups = r.rows; this._wfac = r.facets; }
             shown = groups.slice(0, W.shown); nShown = groups.length; cnt = (p) => all.filter(g => g.p === p).length; od = all.filter(g => g.overdue).length;
             who = { will: 0, blocked: 0, manual: 0 }; groups.forEach(g => { who.will += g.ax.will; who.blocked += g.ax.blocked; who.manual += g.ax.manual; });
         }
         const tasks = this.tasksByQid();
-        const seg = [['ALL', 'All'], ['1', 'P1'], ['2', 'P1–P2'], ['3', 'P1–P3']].map(([v, l]) => `<button aria-pressed="${W.p === v}" onclick="UI.work.p='${v}'; UI.work.shown=40; UI.render()">${l}</button>`).join('');
+        const WF = this.mfAll().work, pOnly = WF.p && WF.p.vals ? WF.p.vals : null;
+        const th = (k, label = this.WLABEL[k], extra = '') => `<th class="nowrap${extra}">${label} <button class="fbtn ${WF[k] ? 'on' : ''}" onclick="event.stopPropagation(); UI.mfOpen('work', '${k}', this)" aria-label="Filter ${this.WLABEL[k]}">▾${WF[k] ? ' filtered' : ''}</button></th>`;
+        const chips = Object.entries(WF).filter(([k]) => this.WCOLS.includes(k)).map(([k, f]) => `<button class="chip" onclick="UI.mfSet('work', '${k}', null)" title="Remove this filter">${esc(this.WLABEL[k])}: ${esc(f.vals.length <= 2 ? f.vals.join(', ') : f.vals.slice(0, 2).join(', ') + ' +' + (f.vals.length - 2))} ✕</button>`).join('');
         const savedNote = this.dirty() ? `<div class="note warn mb">● The priority model has unsaved changes in Setup: this list still uses the saved one (${esc(PriorityModel.preset(this.saved.preset).name)}).</div>` : '';
         const ax = (g) => {
             if (!this.data.plan) return '<span class="muted small">–</span>';
@@ -1655,16 +1677,15 @@ const UI = {
         return this.head(4, 'Work list', 'What to fix, in order', `One row per fix, worst first, for ${esc(this.team === 'ALL' ? 'all teams' : this.team)}. Ranked by <strong>${esc(P.name)}</strong>${this.isAdmin ? ` (<button class="linkbtn" onclick="UI.go('model')">change in Setup</button>)` : ''}. Open a row for <strong>how to fix it</strong>: the vendor's fix, what Automox will do on each machine, public fix data and an AI plan.`,
                 `${this.findBox()}<button class="btn" onclick="UI.csv()">${ic('b-download-simple')} CSV</button><button class="btn" onclick="window.print()">${ic('b-printer')} Print</button>`)
             + await this.strip() + savedNote + (D.lean ? this.updNote(this._ww) : '')
-            + `<div class="grid g4 mb">${[1, 2, 3, 4].map(p => `<div class="card pad"><div class="row between">${this.pBadge(p, P.words[p])}<span class="mono" style="font-size:20px;font-weight:800">${fmtNum(cnt(p))}</span></div><div class="tiny muted" style="margin-top:4px">fixes · ${esc(PriorityModel.LEVEL[p])}</div></div>`).join('')}</div>
+            + `<div class="grid g4 mb">${[1, 2, 3, 4].map(p => { const on = pOnly && pOnly.includes('P' + p); return `<button class="card pad pcard${on ? ' on' : ''}" aria-pressed="${!!on}" onclick="UI.wCard(${p})" title="${on && pOnly.length === 1 ? 'Showing only P' + p + ': click to show all' : 'Show only P' + p}"><div class="row between">${this.pBadge(p, P.words[p])}<span class="mono" style="font-size:20px;font-weight:800">${fmtNum(cnt(p))}</span></div><div class="tiny muted" style="margin-top:4px">fixes · ${esc(PriorityModel.LEVEL[p])}${on ? ' · <strong>✓ shown</strong>' : ''}</div></button>`; }).join('')}</div>
             <div class="grid g2 mb">${this.trendCard()}${this.automoxCard(who)}</div>
             <div class="card"><div class="pad row between">
-                <div class="row"><div class="seg" role="group" aria-label="Priority">${seg}</div>
-                    <label class="small row" style="gap:5px"><input type="checkbox" ${W.kev ? 'checked' : ''} onchange="UI.work.kev=this.checked; UI.render()"> ⚑ Known exploited only</label>
-                    <label class="small row" style="gap:5px"><input type="checkbox" ${W.overdue ? 'checked' : ''} onchange="UI.work.overdue=this.checked; UI.render()"> ✖ Overdue only${od ? ` (${fmtNum(od)})` : ''}</label>
+                <div class="row">${od && !WF.due ? `<button class="linkbtn small" onclick="UI.mfSet('work', 'due', { vals: ['✖ Overdue'] })">✖ ${fmtNum(od)} overdue: show them</button>` : ''}
                     <label class="small row" style="gap:5px" title="Updates for the same product (a monthly rollup, a browser, a kernel) as one row: install the newest and the older ones usually close too"><input type="checkbox" ${W.fam !== false ? 'checked' : ''} onchange="UI.work.fam=this.checked; UI.work.shown=40; UI.render()"> Group updates for the same product</label></div>
                 <input class="in" type="search" placeholder="Search fix, CVE, QID or machine…" value="${esc(W.q)}" oninput="UI.work.q=this.value; clearTimeout(UI._wt); UI._wt=setTimeout(()=>UI.render(), 250)" aria-label="Search the work list"></div>
-            <div class="scroll"><table class="tbl"><thead><tr><th>Priority</th><th>Fix</th><th style="text-align:right">Machines</th><th>Due</th><th class="hide-sm">Automox</th><th></th></tr></thead>
-                <tbody>${rowsHTML || '<tr><td colspan="6" class="empty">Nothing matches. ✓</td></tr>'}</tbody></table></div>
+            ${chips ? `<div class="fchips">${chips}<button class="linkbtn small" onclick="UI.mfClear('work')">Clear all filters</button></div>` : ''}
+            <div class="scroll"><table class="tbl"><thead><tr>${th('p')}<th class="nowrap">Fix <span class="tiny muted">·</span> ${th('exploited', 'exploited', '').replace(/^<th class="nowrap">|<\/th>$/g, '')}</th><th style="text-align:right">Machines</th>${th('due')}${th('automox', 'Automox', ' hide-sm')}<th></th></tr></thead>
+                <tbody>${rowsHTML || `<tr><td colspan="6" class="empty">${chips ? 'No fix matches these filters.' : 'Nothing matches. ✓'}</td></tr>`}</tbody></table></div>
             ${nShown > shown.length ? `<div class="pad row between"><span class="small muted">Showing ${fmtNum(shown.length)} of ${fmtNum(nShown)} fixes</span><button class="btn" onclick="UI.work.shown += 40; UI.render()">Show 40 more</button></div>` : `<p class="pad small muted" style="margin:0">${fmtNum(nShown)} fix${nShown === 1 ? '' : 'es'} · risk-accepted machines and findings are left out, as in the classic site's official numbers.</p>`}</div>`;
     },
     // =========================================================================================================
@@ -2221,7 +2242,7 @@ const UI = {
         return `<div class="card pad"><div class="row between"><h2 style="margin:0">${ic('d-cpu')} Who fixes it</h2><span class="tiny muted">${fmtNum(tot)} findings in this list</span></div>
             ${tot ? `<div class="chart" data-chart="seg"><div class="seg-bar" role="img" aria-label="${parts.map(([k, , l]) => `${l} ${fmtNum(c[k])}`).join(', ')}">${bar}</div><div class="vtip hidden"></div></div>
             <div class="seg-legend">${parts.map(([k, sym, l, bg]) => `<span><span class="sw" style="background:${bg}"></span>${sym} ${esc(l)} <strong class="mono">${fmtNum(c[k])}</strong></span>`).join('')}</div>
-            <p class="tiny muted" style="margin:10px 0 0">The same rules as the classic Patch Plan, looking ahead ${fmtNum(+StatusEngine.settings().patchPlanDays || 7)} days. Filter the list (P1, Known exploited, search) and the bar follows.</p>` : '<p class="empty">Nothing in this list. ✓</p>'}</div>`;
+            <p class="tiny muted" style="margin:10px 0 0">The same rules as the classic Patch Plan, looking ahead ${fmtNum(+StatusEngine.settings().patchPlanDays || 7)} days. Filter the list (the P cards, a ▾ on a column, or search) and the bar follows.</p>` : '<p class="empty">Nothing in this list. ✓</p>'}</div>`;
     },
     // hover / keyboard for the charts on the page: a crosshair that snaps to the nearest day, a tooltip per bar part
     bindCharts(root) {

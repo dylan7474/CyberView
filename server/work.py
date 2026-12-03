@@ -487,6 +487,38 @@ def groups(items, qmap, plan, now, fam=True):
     return out
 
 
+# ---------------------------------------------------------------- v4.56 the Work list's ▾ column filters
+# Each column's values for a row, in words (the page's UI.wVals is the same): a row passes a column's filter when any of
+# its values is ticked. Automox can have several (some machines will patch, some by hand).
+WCOLS = ("p", "exploited", "automox", "due")
+AX_WORDS = {"will": "⟳ Automox will patch", "blocked": "⚠ Automox blocked", "manual": "By hand", "done": "✓ Installed"}
+
+
+def col_vals(g, now, plan):
+    d = g.get("due") or 0
+    due = "✖ Overdue" if g.get("overdue") else "No due date" if not d else "Within 7 days" if (d - now) / 86400000 <= 7 else "8–30 days" if (d - now) / 86400000 <= 30 else "Later"
+    ax = [AX_WORDS[b] for b in ("will", "blocked", "manual", "done") if (g.get("ax") or {}).get(b)] if plan else []
+    return {"p": ["P%d" % g["p"]], "exploited": ["⚑ Known exploited (CISA KEV)" if g.get("kev") else "⚑ Exploited (threat intel)" if g.get("exploited") else "Not known exploited"],
+            "automox": ax or ["– No Automox plan"], "due": [due]}
+
+
+def col_filter(rows, f, now, plan):
+    """rows that pass every column filter in f ({col: [values]}), and per column the value counts with the OTHER filters
+    applied (what the ▾ list shows)."""
+    f = {k: set(v) for k, v in (f or {}).items() if k in WCOLS and isinstance(v, list) and v}
+    V = [(g, col_vals(g, now, plan)) for g in rows]
+    ok = lambda vs, skip: all(k == skip or vs[k] and set(vs[k]) & f[k] for k in f)
+    facets = {}
+    for k in WCOLS:
+        c = {}
+        for g, vs in V:
+            if ok(vs, k):
+                for v in vs[k]:
+                    c[v] = c.get(v, 0) + 1
+        facets[k] = c
+    return [g for g, vs in V if ok(vs, None)], facets
+
+
 def row_out(g):
     """A group as JSON (sets become counts)."""
     o = {k: v for k, v in g.items() if k not in ("machines", "members", "newest")}

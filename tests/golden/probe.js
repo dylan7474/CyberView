@@ -144,6 +144,27 @@
             window.__leanRows[t] = (await UI.qWork({ team: t, shown: 2000 })).rows.map(row);
         }
         UI.team = 'ALL'; UI.stale = true; await UI.load();
+        // v4.56 the ▾ column filters: the server's filtered rows and ▾ counts = the page's own rules (UI.wFilter) on the whole list
+        { const all = await UI.qWork({ shown: 2000 }), bad = [], plan = !!all.automox;
+          const combos = [{}, { p: ['P1'] }, { p: ['P1', 'P2'], due: ['✖ Overdue'] }, { exploited: ['⚑ Known exploited (CISA KEV)', '⚑ Exploited (threat intel)'] }, { automox: ['By hand'] }, { due: ['Later', 'No due date'], automox: ['⟳ Automox will patch'] }];
+          for (const f of combos) {
+            UI._wc = null; const w = await UI.qWork({ shown: 2000, f });
+            const mine = UI.wFilter(all.rows, Object.fromEntries(Object.entries(f).map(([k, v]) => [k, { vals: v }])), all.at, plan);
+            const a = w.rows.map(x => x.key).join(), b = mine.rows.map(x => x.key).join();
+            if (a !== b) bad.push(`${JSON.stringify(f)}: server ${w.rows.length} rows, page ${mine.rows.length}`);
+            if (JSON.stringify(w.facets, Object.keys(w.facets).sort()) !== JSON.stringify(mine.facets, Object.keys(mine.facets).sort()) || UI.WCOLS.some(k => JSON.stringify(Object.entries(w.facets[k]).sort()) !== JSON.stringify(Object.entries(mine.facets[k]).sort()))) bad.push(`${JSON.stringify(f)}: ▾ counts differ`);
+          }
+          // the card filters: P1 card on, then off
+          UI.view = 'work'; UI.mfClear('work'); await UI.render(); UI.wCard(1); await new Promise(r => setTimeout(r, 300)); await UI.render();
+          const p1 = [...document.querySelectorAll('#page tbody tr.click td:first-child')].map(td => td.innerText.trim());
+          if (p1.some(t => !/P1/.test(t))) bad.push('P1 card shows ' + [...new Set(p1)].join('/'));
+          if (!document.querySelector('#page button.pcard.on')) bad.push('P1 card not marked');
+          UI.wCard(1); await new Promise(r => setTimeout(r, 300)); await UI.render();
+          if (Object.keys(UI.mfAll().work).length) bad.push('P1 card did not switch off');
+          if (document.querySelectorAll('#page th .fbtn').length !== 4) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾ filters');
+          if (/Known exploited only|Overdue only/.test(document.getElementById('page').innerText)) bad.push('old filter bar still there');
+          out.workFilters = bad.length ? bad.join('; ') : `ok (${combos.length} filter sets, ${all.rows.length} fixes)`;
+        }
         // the panels and the CSV, from the server
         const w = await UI.qWork({ shown: 3 });
         const key = w.rows[0] && w.rows[0].key;

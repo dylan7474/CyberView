@@ -35,7 +35,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.55.0"
+VERSION = "4.56.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -872,8 +872,15 @@ def _q_filter(rows, p, kev_only, overdue_only, q):
 
 
 @app.get("/api/q/work")
-def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev: int = 0, overdue: int = 0, q: str = "", shown: int = 40, at: str = "", ungrouped: int = 0):
-    """The Work list (and Home, the model page's pyramid): one row per fix for a team under a model, worst first."""
+def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev: int = 0, overdue: int = 0, q: str = "", shown: int = 40, at: str = "", ungrouped: int = 0, f: str = ""):
+    """The Work list (and Home, the model page's pyramid): one row per fix for a team under a model, worst first.
+    v4.56 f = the ▾ column filters as JSON {"p": ["P1"], "exploited": [...], "automox": [...], "due": [...]}; the answer
+    carries each column's value counts (facets) for the ▾ lists."""
+    try:
+        fj = json.loads(f) if f else {}
+        fj = fj if isinstance(fj, dict) else {}
+    except ValueError:
+        raise HTTPException(400, "f must be JSON, e.g. {\"p\": [\"P1\"]}")
     with conn_ctx() as c, c.cursor() as cur:
         now, D, A, base, upd = _q_ctx(cur, at)
     M = _q_model(D, model)
@@ -881,6 +888,7 @@ def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev
     trip = R["trip"]
     G = _q_groups(D, R, now, fam)
     rows = _q_filter(G, p, kev, overdue, q)
+    rows, facets = work.col_filter(rows, fj, now, A is not None)
     who = None
     if A:
         who = {b: sum(g["ax"][b] for g in rows) for b in ("will", "blocked", "manual", "done")}
@@ -888,7 +896,7 @@ def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev
     out = {"team": team, "at": now, "preset": M["preset"], "automox": A is not None, "updating": upd,
            "counts": {str(n): sum(1 for g in G if g["p"] == n) for n in (1, 2, 3, 4)}, "overdueFixes": sum(1 for g in G if g["overdue"]),
            "totalFixes": len(G), "filtered": len(rows), "rows": [work.row_out(g) for g in rows[:max(0, min(shown, 2000))]],
-           "whoFixes": who, "findings": len(trip), **st}
+           "whoFixes": who, "findings": len(trip), "facets": facets, **st}
     if ungrouped:
         out["rowsUngrouped"] = len(_q_groups(D, R, now, False))
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})

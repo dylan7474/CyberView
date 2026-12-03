@@ -37,7 +37,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.61.0"
+VERSION = "4.62.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -947,6 +947,9 @@ def q_fix(key: str, team: str = "ALL", model: str = "", at: str = ""):
                                    "machine": {"originalName": r.get("originalName"), "owner": r.get("owner"), "service": r.get("service"), "os": r.get("os")}}
         m["n"] += 1
         m["qids"].add(d["qid"])
+        rc = (d.get("_doc") or d).get("rec")
+        if rc and not m.get("rec"):
+            m["rec"] = rc                              # v4.62 only on an older Qualys record
         m["age"] = max(m["age"], d.get("age") or 0)
         if str(d.get("first") or "") < str(m["first"] or "~"):
             m["first"] = d.get("first")
@@ -996,6 +999,8 @@ def q_machine(name: str, model: str = "", at: str = "", fixed: int = -1):
     items = _q_items(D, base, "ALL", now, M, official=False, asset=name)
     plan = {d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None
     G = work.groups([(d, F, e) for d, F, e, pl in items], D["qmap"], plan, now, fam=True)
+    # v4.62 findings held only by an older Qualys record of this machine: {qid: {t, scan, ip}}
+    extra["oldRecs"] = {d["qid"]: (d.get("_doc") or d)["rec"] for d, F, e, pl in items if (d.get("_doc") or d).get("rec")}
     r = next((x for x in D["register"] if isinstance(x, dict) and x.get("normalizedName") == name), {"normalizedName": name})
     dev = None
     if A:
@@ -1231,6 +1236,40 @@ def q_insights_fix(cves: str = "", at: str = ""):
                     "seen": s.get("seen", "")}
     out = {"at": now, "configured": insights.configured(), "last": R["last"], "cves": sorted(want), "by": by}
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/q/qxrecords")
+def q_qxrecords():
+    """v4.62 Machines with several Qualys host records in the last sync, each record with its kind, IP, last scan, open
+    findings and what CyberView does with it (current; older: still counted, findings marked; left-over agent: not
+    counted). Matched by Qualys asset id, then name, then a unique IP (as the evidence look-up)."""
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, base, upd = _q_ctx(cur, "")
+        last = qualys._meta(cur, "last")
+        if not last:
+            return {"at": now, "last": None, "machines": [], "deadDays": qualys.DEAD_DAYS, "oldDays": qualys.OLD_DAYS}
+        cur.execute("SELECT doc FROM qualys WHERE kind='pkg' AND k LIKE %s ORDER BY k", (last["syncId"] + ":%",))
+        hosts = [h for (doc,) in cur.fetchall() for h in json.loads(doc)]
+    m = _ev_match(D, [{"id": str(h.get("id")), "a": str(h.get("a") or ""), "n": h.get("n") or h.get("dns") or h.get("nb") or "", "ip": h.get("ip") or ""} for h in hosts])
+    by = {}
+    for h in hosts:
+        n = m.get(str(h.get("id")))
+        if n:
+            by.setdefault(n, []).append(h)
+    reg = {r.get("normalizedName"): r for r in D["register"] if isinstance(r, dict)}
+    out = []
+    for n, hs in by.items():
+        if len(hs) < 2:
+            continue
+        rr = qualys.record_rules([{"n": n, "track": h.get("track"), "scan": h.get("scan")} for h in hs])
+        recs = [{"id": str(h.get("id")), "track": h.get("track") or "?", "ip": h.get("ip") or "", "name": h.get("n") or "", "scan": h.get("scan") or "",
+                 "open": sum(1 for x in h.get("d") or [] if x[3] != "FIXED"), "state": "dead" if R["dead"] else "old" if R["old"] else "current"} for h, R in zip(hs, rr)]
+        recs.sort(key=lambda x: x["scan"], reverse=True)
+        r = reg.get(n) or {}
+        out.append({"name": n, "label": r.get("originalName") or n, "team": r.get("owner") or "Unknown", "records": recs})
+    out.sort(key=lambda x: (-sum(1 for y in x["records"] if y["state"] != "current"), x["name"]))
+    return Response(json.dumps({"at": now, "last": {"syncId": last["syncId"], "at": last.get("at")}, "deadDays": qualys.DEAD_DAYS, "oldDays": qualys.OLD_DAYS, "machines": out},
+                               separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/q/cve")

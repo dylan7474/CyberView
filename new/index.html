@@ -378,7 +378,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.61.0"></script>
+<script src="app.js?v=4.62.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -601,7 +601,7 @@ const UI = {
         if (this._skipHash === h) { this._skipHash = null; return; }          // openFix / openMachine drew it already
         const m = h.match(/^(fix|machine|task)\/(.+)$/);                     // v4.52: a fix or a machine, full page (v4.57 a task)
         if (m) { this.view = m[1]; try { this.arg = decodeURIComponent(m[2]); } catch (e) { this.arg = m[2]; } this.render(); return; }
-        const v0 = h === 'home' ? 'work' : ['data', 'machines', 'model', 'work', 'cve', 'tasks', 'accepted', 'eol', 'eoldates', 'rhel'].includes(h) ? h : h === 'reports' ? 'eol' : 'work';
+        const v0 = h === 'home' ? 'work' : ['data', 'machines', 'model', 'work', 'cve', 'tasks', 'accepted', 'eol', 'eoldates', 'rhel', 'qxrec'].includes(h) ? h : h === 'reports' ? 'eol' : 'work';
         const v = this.SETUP.includes(v0) && !this.isAdmin ? 'work' : v0;          // v4.50: Setup is for administrators
         if (v !== v0) StorageService.toast('Setup is for administrators: ask one to change the data sources, machines or priority model.');
         this.view = v; this.render();
@@ -742,7 +742,7 @@ const UI = {
     // v4.50: the Work list is the front page; CVEs beside it; Setup (Data, Machines, Priority model) for administrators only,
     // as the classic site's Organisation setup. One job per page.
     get isAdmin() { const me = StorageService.me; return StorageService.mode !== 'server' || !!(me && (me.role === 'admin' || me.open)); },
-    SETUP: ['data', 'machines', 'model', 'eoldates'],
+    SETUP: ['data', 'machines', 'model', 'eoldates', 'qxrec'],
     paintSteps() {
         let gapN = 0; try { gapN = this.gaps().total; } catch (e) { }
         let badN = 0; try { badN = (this._health || []).filter(r => r.warn).length; } catch (e) { }
@@ -785,7 +785,7 @@ const UI = {
         if (!this.saved) return;          // not started yet (a sync finishing during the first load)
         this.paintSteps();
         const el = document.getElementById('page'), seq = ++this.seq;
-        const V = { data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork, cve: this.vCve, fix: this.vFix, machine: this.vMachine, tasks: this.vTasks, task: this.vTask, accepted: this.vAccepted, eol: this.vEol, eoldates: this.vEolDates, rhel: this.vRhel }[this.view];
+        const V = { data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork, cve: this.vCve, fix: this.vFix, machine: this.vMachine, tasks: this.vTasks, task: this.vTask, accepted: this.vAccepted, eol: this.vEol, eoldates: this.vEolDates, rhel: this.vRhel, qxrec: this.vQxRec }[this.view];
         try {
             if (!this.data || this.data.team !== this.team) el.innerHTML = '<p class="loading">Working it out…</p>';
             const html = await V.call(this);
@@ -803,7 +803,7 @@ const UI = {
     // ---------- Home: where things stand, one tile per step
     // v4.50: Setup's own tabs (administrators): the three pages, and the rest of the organisation setup on the classic site
     setupTabs() {
-        const t = [['data', 'Data', 'Is it fresh?', 'd-cloud-arrow-down'], ['machines', 'Machines', 'Is it right?', 'd-funnel'], ['model', 'Priority model', 'What matters?', 'd-sliders-horizontal'], ['eoldates', 'End-of-life dates', 'Our own', 'd-calendar-x']];
+        const t = [['data', 'Data', 'Is it fresh?', 'd-cloud-arrow-down'], ['machines', 'Machines', 'Is it right?', 'd-funnel'], ['model', 'Priority model', 'What matters?', 'd-sliders-horizontal'], ['eoldates', 'End-of-life dates', 'Our own', 'd-calendar-x'], ['qxrec', 'Qualys records', 'Duplicates?', 'd-target']];
         return `<div class="row mb" role="tablist" aria-label="Setup">${t.map(([v, l, q, icn]) => `<button class="btn ${this.view === v ? 'primary' : ''}" role="tab" aria-selected="${this.view === v}" onclick="UI.go('${v}')">${ic(icn)} ${l} <span class="tiny" style="opacity:.75">${q}</span></button>`).join('')}
             <a class="btn" href="${CLASSIC}#org" title="Teams, name matching, status rules, Automox, users: the classic site's Organisation setup">Organisation setup (classic) ${ic('b-arrow-square-out')}</a></div>`;
     },
@@ -1823,6 +1823,36 @@ const UI = {
         this.download(`cyberview-red-hat-insights-${(this.team === 'ALL' ? 'all-teams' : this.team).replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`, this.csvText(rows), 'text/csv');
         StorageService.toast(`Exported ${fmtNum(rows.length - 1)} machines`);
     },
+    // ---------- v4.62 a finding only an older Qualys record of the machine still holds (an IP scan at an old address, say)
+    recChip(rec) {
+        if (!rec) return '';
+        const kind = /agent/i.test(rec.t) ? 'Cloud Agent' : /^ip$/i.test(rec.t) ? 'IP scan' : rec.t, when = rec.scan ? new Date(rec.scan).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '?';
+        return `<div><span class="chip" title="Only an older Qualys record of this machine (${esc(kind)}${rec.ip ? ' at ' + esc(rec.ip) : ''}, last scanned ${esc(when)}) still lists it; the newest record does not. Check it in Qualys, or purge the old record: Setup › Qualys records.">⚠ only on an older Qualys record (${esc(kind)}, ${esc(when)})</span></div>`;
+    },
+    // Setup › Qualys records: machines with several Qualys host records, and what CyberView does with each
+    async vQxRec() {
+        const j = await this.qGet('api/q/qxrecords');
+        const head = this.head(0, 'Setup · Qualys records', 'Machines with several Qualys records', `Qualys can hold more than one record for a machine: a Cloud Agent record and IP-scan records, or an old agent record left over after a reimage. CyberView now lets the most recently scanned record decide each finding. A Cloud Agent record over ${j ? j.deadDays : 30} days older than the machine's newest agent record is left over: its findings are not counted. Any other record over ${j ? j.oldDays : 14} days older than the newest is still counted (an IP scan sees network checks an agent cannot), and a finding only it holds is marked ⚠. The cure is to purge the dead records in Qualys (VMDR › Assets › purge).`);
+        if (!j) return head + '<div class="card pad"><p class="small">✖ Needs the CyberView server.</p></div>';
+        if (!j.last) return head + '<div class="card pad"><p class="small t2" style="margin:0">No Qualys sync yet.</p></div>';
+        const M = j.machines, word = { current: '✓ Current', old: '⚠ Older: counted, findings marked', dead: '✖ Left over: not counted' };
+        const all = M.flatMap(m => m.records.map(r => ({ m, r }))), cnt = (st) => all.filter(x => x.r.state === st).length, openOf = (st) => all.filter(x => x.r.state === st).reduce((a, x) => a + x.r.open, 0);
+        this._qxr = all;
+        const dd = (v) => v ? esc(String(v).slice(0, 10)) : '–';
+        return head + `<p class="tiny muted">From the Qualys sync of ${esc(String(j.last.at || '').slice(0, 16).replace('T', ' '))} UTC. Matched to machines by Qualys asset id, then name, then a unique IP.</p>
+            <div class="grid g3 mb"><div class="card pad"><strong>${fmtNum(M.length)}</strong> machines with several records</div><div class="card pad"><strong>✖ ${fmtNum(cnt('dead'))}</strong> left-over agent records <div class="tiny muted">${fmtNum(openOf('dead'))} open findings on them, not counted</div></div><div class="card pad"><strong>⚠ ${fmtNum(cnt('old'))}</strong> older records <div class="tiny muted">${fmtNum(openOf('old'))} open findings on them, counted and marked</div></div></div>
+            <div class="card"><div class="pad row between"><h2 style="margin:0">Machines (${fmtNum(M.length)})</h2><button class="btn sm" onclick="UI.qxRecCsv()" ${all.length ? '' : 'disabled'}>${ic('b-download-simple')} CSV</button></div>
+            <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Team</th><th>Qualys record</th><th>IP</th><th>Last scan</th><th style="text-align:right">Open</th><th>In CyberView</th></tr></thead><tbody>
+            ${M.slice(0, 500).map(m => m.records.map((r, i) => `<tr${i ? '' : ' style="border-top:2px solid var(--line-strong)"'}>${i ? '<td></td><td></td>' : `<td><button class="linkbtn" onclick="UI.openMachine(${esc(JSON.stringify(m.name))})">${esc(m.label)}</button>${this.pen(m.name)}</td><td class="small">${esc(m.team)}</td>`}
+                <td class="small">${esc(/agent/i.test(r.track) ? 'Cloud Agent' : r.track)} <span class="tiny muted">id ${esc(r.id)}</span></td><td class="small mono">${esc(r.ip || '–')}</td><td class="small nowrap">${dd(r.scan)}</td><td class="mono" style="text-align:right">${fmtNum(r.open)}</td><td class="small">${word[r.state]}</td></tr>`).join('')).join('') || '<tr><td colspan="7" class="empty">Every machine has one Qualys record. ✓</td></tr>'}
+            </tbody></table></div>${M.length > 500 ? `<p class="pad tiny muted">The first 500 machines; the CSV has them all.</p>` : ''}</div>`;
+    },
+    qxRecCsv() {
+        const rows = [['Machine', 'Name', 'Team', 'Qualys host id', 'Record', 'IP', 'Qualys name', 'Last scan', 'Open findings', 'In CyberView']];
+        (this._qxr || []).forEach(({ m, r }) => rows.push([m.name, m.label, m.team, r.id, r.track, r.ip, r.name, r.scan, r.open, { current: 'current', old: 'older: counted, findings marked', dead: 'left over: not counted' }[r.state]]));
+        this.download(`cyberview-qualys-records-${new Date().toISOString().slice(0, 10)}.csv`, this.csvText(rows), 'text/csv');
+        StorageService.toast(`Exported ${fmtNum(rows.length - 1)} records`);
+    },
     // Setup › End-of-life dates (administrators): used before endoflife.date, e.g. a paid extension or a vendor bulletin
     async vEolDates() {
         const own = StorageService.peek(StorageService.KEYS.EOL_DATES) || [], all = StorageService.live();
@@ -2398,7 +2428,7 @@ const UI = {
                 if (!j.found) return { g: null, D: D0 };
                 const g = this.srvRow(j.group);
                 g.machines = new Set(j.findings.map(f => f.asset));
-                g.items = j.findings.map(f => ({ d: { asset: f.asset, qid: f.qid, first: f.first, age: f.age }, e: { p: f.p, word: f.word, score: f.score, why: f.why, due: f.due }, a: f.ax, all: f.axAll || [], n: f.n, qids: f.qids }));     // one per machine
+                g.items = j.findings.map(f => ({ d: { asset: f.asset, qid: f.qid, first: f.first, age: f.age }, e: { p: f.p, word: f.word, score: f.score, why: f.why, due: f.due }, a: f.ax, all: f.axAll || [], n: f.n, qids: f.qids, rec: f.rec || null }));     // one per machine
                 return { g, D: D0 };
             }
             this.stale = true; await this.load();             // the server stopped answering: the old way
@@ -2503,7 +2533,7 @@ const UI = {
                 ${(D.lean ? rows.slice(0, 300) : rows).map(({ x, a }) => { const r = reg(x.d.asset), nn = AssetNotes.forFinding(x.d.asset, x.d.qid).length;
                     const st = !a ? '<span class="muted">–</span>' : `<strong>${{ will: '⟳ will install', later: `${ic('b-clock')} later`, blocked: '⚠ blocked', manual: ic('b-hand') + ' by hand', done: '✓ installed' }[a.b] || esc(a.b)}</strong>${a.when ? ' · ' + esc(day(a.when)) : ''}<div class="tiny muted">${esc(a.why || '')}${a.pkgs.length ? ' · ' + esc(a.pkgs.slice(0, 2).join(', ')) : ''}</div>`;
                     return `<tr class="click" data-n="${esc(x.d.asset)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(r.originalName || x.d.asset)}</span>${this.pen(x.d.asset)}${nn ? ` <span class="chip" title="Comments on this finding">${ic('b-chat-circle-text')} ${nn}</span>` : ''}<div class="tiny muted">${esc(r.owner || 'Unknown')} · ${esc(r.service || 'Unclassified')} · ${esc(String(r.os || '').slice(0, 40))}${x.n > 1 ? ` · ${fmtNum(x.n)} findings` + (g.family ? ' (QID ' + esc(x.qids.join(', ')) + ')' : '') : g.family ? ' · QID ' + esc(x.d.qid) : ''}</div></td>
-                        <td>${this.pBadge(x.e.p, x.e.word)}<div class="tiny">${this.dueTxt(x.e.due)}</div></td><td class="small">${st}</td><td class="hide-sm small nowrap">${esc(String(x.d.first || '').slice(0, 10))}<div class="tiny muted">${fmtNum(x.d.age || 0)} d</div></td>${rhCol ? `<td class="small" data-rh="${esc(x.d.asset)}">${insights.isRhel(r.os) ? '<span class="muted">…</span>' : '<span class="muted">–</span>'}</td>` : ''}${this.evGot('q', this.evQids(g).join(',')) ? `<td onclick="event.stopPropagation()" style="min-width:260px">${this.evHTML(this.evFor('q', this.evQids(g).join(','), x.d.asset, x.qids || [x.d.qid]), true)}</td>` : ''}</tr>`; }).join('')}
+                        <td>${this.pBadge(x.e.p, x.e.word)}<div class="tiny">${this.dueTxt(x.e.due)}</div>${this.recChip(x.rec || x.d.rec)}</td><td class="small">${st}</td><td class="hide-sm small nowrap">${esc(String(x.d.first || '').slice(0, 10))}<div class="tiny muted">${fmtNum(x.d.age || 0)} d</div></td>${rhCol ? `<td class="small" data-rh="${esc(x.d.asset)}">${insights.isRhel(r.os) ? '<span class="muted">…</span>' : '<span class="muted">–</span>'}</td>` : ''}${this.evGot('q', this.evQids(g).join(',')) ? `<td onclick="event.stopPropagation()" style="min-width:260px">${this.evHTML(this.evFor('q', this.evQids(g).join(','), x.d.asset, x.qids || [x.d.qid]), true)}</td>` : ''}</tr>`; }).join('')}
                 </tbody></table></div></div>`)
             + panel('bg', `<div class="card pad"><h2>${ic('b-warning')} What it is</h2>
                 <div class="kv"><div><span>Machines</span><b>${fmtNum(g.machines.size)}</b></div><div><span>Severity</span><b>${esc(String(q.sev || '–'))}${q.cves?.[0]?.cvss ? ' · CVSS ' + esc(q.cves[0].cvss) : ''}</b></div><div><span>Patch released</span><b>${relDate(q.patchReleased)}</b></div><div><span>Oldest finding</span><b>${fmtNum(Math.max(0, ...list.map(d => d.age || 0)))} d</b></div></div>
@@ -2667,7 +2697,7 @@ const UI = {
         const rhOn = !!(rh && rh.rhel), RW = rh && rh.row;
         if (rhOn) checks.push(chk(!rh.last ? 'info' : !RW.in ? 'bad' : !RW.ok ? 'warn' : RW.rhsaCrit ? 'warn' : 'ok', 'Red Hat Insights', !rh.last ? 'No Insights sync yet' : esc(RW.checkin),
             RW && RW.in ? `${fmtNum(RW.rhsa)} security advisor${RW.rhsa === 1 ? 'y' : 'ies'}${RW.rhsaCrit ? ` (${fmtNum(RW.rhsaCrit)} critical or important)` : ''}${RW.reboot ? ' · reboot needed' : ''}` : rh.last ? 'Register it: insights-client --register' : ''));
-        this._inv = { name, r, groups, D, fixed, acc, hist, dev, pend, tasks, notes, eol, eolWord, seen, nFind, P, od, gapsR, rh: rhOn ? rh : null };
+        this._inv = { name, r, groups, D, fixed, acc, hist, dev, pend, tasks, notes, eol, eolWord, seen, nFind, P, od, gapsR, rh: rhOn ? rh : null, oldRecs: (lean && lean.oldRecs) || {} };
         this._it = { pre: groups, G: null };
         const T = ['open', 'fixed', 'ax', 'tasks', 'hist', ...(rhOn ? ['rh'] : [])].includes(I.tab) ? I.tab : 'open';
         const openAcc = acc.filter(a => /accept/i.test(a.status || '')), dd = (v) => esc(String(v || '').slice(0, 10)) || '–';
@@ -2739,7 +2769,7 @@ const UI = {
         el.innerHTML = `<div class="pad row between"><h2 style="margin:0">${ic('b-wrench')} Open findings: ${fmtNum(list.length)} of ${fmtNum(V.groups.length)} fix${V.groups.length === 1 ? '' : 'es'}</h2><span class="row no-print">${this.evBar('m', V.name)}<span class="tiny muted">${esc(PriorityModel.preset(this.saved.preset).name)}</span><button class="btn sm" onclick="UI.invCsv('open')" ${list.length ? '' : 'disabled'} title="Every fix that matches the filters">${ic('b-download-simple')} CSV</button></span></div>
             ${chips ? `<div class="fchips no-print">${chips}<button class="linkbtn small" onclick="UI.mfClear('inv')">Clear all filters</button></div>` : ''}
             <div class="scroll"><table class="tbl"><thead><tr>${['p', 'fix', 'exploited', 'automox', 'due'].map(th).join('')}<th class="no-print"></th></tr></thead><tbody>
-            ${list.map(g => `<tr class="click" data-k="${esc(g.key)}" onclick="UI.openFix(this.dataset.k)"><td style="width:1%">${this.pBadge(g.p, g.word)}</td><td><div class="machine">${esc(g.title)}${g.family ? ` <span class="chip pts">${fmtNum(g.members.length)} updates</span>` : ''}</div><div class="tiny t2">${g.family ? '' : 'QID ' + esc(g.qid) + (g.cve ? ' · ' + esc(g.cve) : '')}${(g.why || []).length ? ' · ' + esc(g.why.join(' · ')) : ''}</div>${this.evHTML(this.evFor('m', V.name, V.name, g.qids || [g.qid]))}</td>
+            ${list.map(g => `<tr class="click" data-k="${esc(g.key)}" onclick="UI.openFix(this.dataset.k)"><td style="width:1%">${this.pBadge(g.p, g.word)}</td><td><div class="machine">${esc(g.title)}${g.family ? ` <span class="chip pts">${fmtNum(g.members.length)} updates</span>` : ''}</div><div class="tiny t2">${g.family ? '' : 'QID ' + esc(g.qid) + (g.cve ? ' · ' + esc(g.cve) : '')}${(g.why || []).length ? ' · ' + esc(g.why.join(' · ')) : ''}</div>${this.recChip((g.qids || [g.qid]).map(q => V.oldRecs[q]).find(Boolean))}${this.evHTML(this.evFor('m', V.name, V.name, g.qids || [g.qid]))}</td>
                 <td class="small">${g.kev ? '<span class="chip hot">⚑ CISA KEV</span>' : g.exploited ? '<span class="chip hot">⚑ exploited</span>' : '<span class="muted">–</span>'}</td><td class="small nowrap">${esc(g._ax)}</td><td class="nowrap">${this.dueTxt(g.due)}</td><td class="nowrap no-print"><span class="btn sm">How to fix ${ic('b-arrow-right')}</span></td></tr>`).join('') || `<tr><td colspan="6" class="empty">${V.groups.length ? 'No fix matches these filters.' : '✓ Nothing open on this machine.'}</td></tr>`}
             </tbody></table></div>`;
     },

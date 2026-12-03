@@ -157,6 +157,9 @@ if st == 200:
     check("investigation: without fixed= the answer stays as small as before", st2 == 200 and "history" not in m2 and "fixed" not in m2)
 else:
     print("NOTE investigation: /api/q/machine answered", st, "(no findings data yet on this stack); the golden run checks it")
+# v4.62 several Qualys records: with no sync yet the list answers plainly
+st, qr = vw.call("GET", "/api/q/qxrecords")
+check("qualys records: a viewer reads the list; with no sync yet it is empty, not an error", (st == 200 and qr.get("machines") == [] and qr.get("deadDays") == 30) or st == 503, (st, qr))
 # v4.61 Red Hat Insights: the status never holds the token; viewers cannot sync or load
 st, ins = vw.call("GET", "/api/insights/status")
 check("insights: a viewer reads the status, and it holds no token", st == 200 and ins.get("configured") is True and "not-a-real-token" not in json.dumps(ins), (st, ins))

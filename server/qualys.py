@@ -613,7 +613,8 @@ def cve_refresh(cves, qids):
             for h in root.findall(".//HOST_LIST/HOST"):
                 hid = h.findtext("ID")
                 x = hosts.setdefault(hid, {"id": hid, "a": h.findtext("ASSET_ID") or "", "ip": h.findtext("IP") or "", "dns": h.findtext("DNS") or "",
-                                           "nb": h.findtext("NETBIOS") or "", "os": h.findtext("OS") or "", "scan": h.findtext("LAST_SCAN_DATETIME") or "", "d": []})
+                                           "nb": h.findtext("NETBIOS") or "", "os": h.findtext("OS") or "", "track": h.findtext("TRACKING_METHOD") or "",
+                                           "scan": h.findtext("LAST_SCAN_DATETIME") or "", "d": []})
                 for d in h.findall("./DETECTION_LIST/DETECTION"):
                     x["d"].append(normalise_detection(d))
             id_min = _next_id(root)
@@ -830,6 +831,33 @@ def match_hosts(reg, hosts, norm):
         if n:
             out[h["id"]] = n
     return out
+
+
+# v4.62 a machine's Qualys records weighed against each other (App.qxRecordRules in the page, which applies them)
+DEAD_DAYS = 30     # a Cloud Agent record this much older than the machine's newest agent record: left over, not counted
+OLD_DAYS = 14      # any record this much older than the machine's newest record: still counted, its findings marked
+
+
+def record_rules(recs):
+    """[{n, track, scan}] -> [{dead, old}]."""
+    def t(v):
+        try:
+            return datetime.strptime(str(v)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            return None
+
+    def days(a, b):
+        ta, tb = t(a), t(b)
+        return (ta - tb) / 86400 if ta is not None and tb is not None else 0
+    newest, newest_ag = {}, {}
+    ag = lambda x: bool(re.search("agent", str(x.get("track") or ""), re.I))
+    for x in recs:
+        s = str(x.get("scan") or "")
+        if s > newest.get(x["n"], ""):
+            newest[x["n"]] = s
+        if ag(x) and s > newest_ag.get(x["n"], ""):
+            newest_ag[x["n"]] = s
+    return [{"dead": ag(x) and days(newest_ag.get(x["n"], ""), x.get("scan")) > DEAD_DAYS, "old": days(newest.get(x["n"], ""), x.get("scan")) > OLD_DAYS} for x in recs]
 
 
 def host_index():

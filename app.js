@@ -1,7 +1,7 @@
         // CyberView engine and classic pages (v4.39.0): moved out of index.html unchanged so the new-look site (new/index.html)
         // can use the very same data, rules and editing code. index.html loads this file, then starts the classic app.
         // The release, shown by both sites (classic sidebar, new-look header). Bump it with server/app.py VERSION and the ?v= on both pages.
-        const APP_VERSION = '4.61.0', APP_VERSION_DATE = '3 Dec 2026';
+        const APP_VERSION = '4.62.0', APP_VERSION_DATE = '3 Dec 2026';
         // ==========================================
         // SINGLE INSTANCE CLASSES
         // ==========================================
@@ -5006,7 +5006,7 @@
 
             // v4.18 ⟳ Refresh this CVE: Qualys's findings for the CVE's QIDs on every host right now (KnowledgeBase searched by CVE
             // too), stored for those QIDs on the machines Qualys returned (nothing else changes), then Automox for those machines.
-            static DET_KEYS = ['k', 'asset', 'qid', 'proto', 'port', 'sev', 'qvs', 'cvss', 'status', 'type', 'first', 'last', 'age', 'times', 'patchable', 'cves'];
+            static DET_KEYS = ['k', 'asset', 'qid', 'proto', 'port', 'sev', 'qvs', 'cvss', 'status', 'type', 'first', 'last', 'age', 'times', 'patchable', 'cves', 'rec'];
             // The refresh itself (v4.20: shared by Refresh this CVE and Refresh all pinned). Returns { delta, devs }; throws on failure.
             async cveRefreshCore(ids, qidsKnown) {
                 const C = { ids, qids: qidsKnown };
@@ -5026,21 +5026,30 @@
                 // Hosts -> register machines (never creates one: unknown hosts are listed instead)
                 const ctx = this.newVulnCtx(), now = Date.now(), day = 864e5, fresh = new Map(), notInReg = [];
                 const sd0 = StorageService.load(StorageService.KEYS.SCAN_DATES), scans = (sd0 && !Array.isArray(sd0)) ? { ...sd0 } : {};
+                const recs = [];
                 (res.hosts || []).forEach(h => {
                     const a = this.resolveVulnAsset(ctx, { assetId: h.a, rawName: h.n, os: h.os, ipv4: h.ip, create: false });
                     if (!a) { notInReg.push(h.n || h.ip || h.id); return; }
+                    recs.push({ h, a });
+                });
+                const QR = App.qxRecordRules(recs.map(({ h, a }) => ({ n: a.normalizedName, track: h.track, scan: h.scan }))), kScan = new Map();     // v4.62 as the daily sync
+                recs.forEach(({ h, a }, i) => {
                     const name = a.normalizedName; if (!fresh.has(name)) fresh.set(name, new Map());
                     if (h.scan && h.scan > (scans[name] || '')) scans[name] = h.scan;
+                    if (QR[i].dead) return;                                                         // a left-over Cloud Agent record
+                    const s = h.scan || '';
                     for (const [qid, type, sev, status, proto, port, qds, first, last, times, lastFixed] of h.d || []) {
                         const q = kb.get(String(qid)) || vd.qmap.get(String(qid)) || {}, k = `${name}|${qid}|${proto}|${port}`, prev = fresh.get(name).get(k);
-                        if (prev && RemediationVerifier.ACTIVE(prev.status) && !RemediationVerifier.ACTIVE(status)) continue;     // open beats Fixed (two Qualys records, one machine)
+                        if (prev) { const ps = kScan.get(k) || ''; if (s < ps) continue; if (s === ps && RemediationVerifier.ACTIVE(prev.status) && !RemediationVerifier.ACTIVE(status)) continue; }     // the newest record decides; scanned together, open beats Fixed
+                        kScan.set(k, s);
                         const t0 = AutomoxService.time(first), t1 = status === 'FIXED' ? (AutomoxService.time(lastFixed) || now) : now;
                         fresh.get(name).set(k, { k, asset: name, qid: String(qid), proto, port, sev, qvs: qds || 0, cvss: +q.cvss || 0, status, type, first, last,
-                            age: t0 ? Math.max(0, Math.floor((t1 - t0) / day)) : 0, times, patchable: !!q.patchable, cves: (q.cves || []).map(idOf).slice(0, 40) });
+                            age: t0 ? Math.max(0, Math.floor((t1 - t0) / day)) : 0, times, patchable: !!q.patchable, cves: (q.cves || []).map(idOf).slice(0, 40),
+                            ...(QR[i].old && RemediationVerifier.ACTIVE(status) ? { rec: { t: h.track || '?', scan: s, ip: h.ip || '' } } : {}) });
                     }
                 });
                 // Per machine Qualys returned: its findings for other QIDs as they were, these QIDs as Qualys says now
-                const pick = (d) => Object.fromEntries(App.DET_KEYS.map(x => [x, d[x]]));
+                const pick = (d) => Object.fromEntries(App.DET_KEYS.filter(x => d[x] !== undefined).map(x => [x, d[x]]));
                 const assets = [...fresh.keys()], dets = [];
                 assets.forEach(n => { (vd.all || []).forEach(d => { if (d.asset === n && !Q.has(String(d.qid))) dets.push(pick(d)); }); fresh.get(n).forEach(d => dets.push(d)); });
                 try {
@@ -6108,6 +6117,17 @@
                     await this.qxStatus(); await this.qxHistory(); this.qxPaint();
                 }
             }
+            // v4.62 a machine's Qualys records weighed against each other: [{ n, track, scan }] -> [{ dead, old }]. dead: a Cloud
+            // Agent record scanned over 30 days before the machine's newest agent record (left over from a reimage or a new
+            // agent): its findings are not counted. old: any record scanned over 14 days before the machine's newest record:
+            // still counted (an IP scan sees network checks an agent cannot), but a finding only it holds is marked.
+            static QX_DEAD_DAYS = 30; static QX_OLD_DAYS = 14;
+            static qxRecordRules(list) {
+                const newest = new Map(), newestAg = new Map(), ag = (x) => /agent/i.test(x.track || '');
+                list.forEach(x => { const t = x.scan || ''; if (t > (newest.get(x.n) || '')) newest.set(x.n, t); if (ag(x) && t > (newestAg.get(x.n) || '')) newestAg.set(x.n, t); });
+                const days = (a, b) => a && b ? (Date.parse(a) - Date.parse(b)) / 864e5 : 0;
+                return list.map(x => ({ dead: ag(x) && days(newestAg.get(x.n), x.scan) > App.QX_DEAD_DAYS, old: days(newest.get(x.n), x.scan) > App.QX_OLD_DAYS }));
+            }
             // A sync package -> the same detections / QID catalogue / asset info a CSV import builds, then the shared finish.
             async applyQualysPackage(pkg, step = () => {}) {
                 const ctx = this.newVulnCtx();
@@ -6118,30 +6138,47 @@
                 let hosts = 0, hi = 0;
                 const scans = new Map();                                // asset -> last Qualys VM scan (for the scan coverage check)
                 const all = pkg.hosts || [];
+                // v4.62 first every Qualys record -> its machine, so a machine's records can be weighed against each other
+                const recs = [];
                 for (const h of all) {
                     if (++hi % 50 === 0) { step('match', hi, all.length); await new Promise(r => setTimeout(r, 0)); }
                     const rows = h.d || [];
                     if (!h.scan && !rows.length) continue;              // never scanned: unknown, not clean
                     const a = this.resolveVulnAsset(ctx, { assetId: h.a, rawName: h.n, os: h.os, tags: h.tags || '', ipv4: h.ip, tru: h.tr || 0, create: rows.length > 0 });
-                    if (!a) continue;
+                    if (a) recs.push({ h, a });
+                }
+                const Q = App.qxRecordRules(recs.map(({ h, a }) => ({ n: a.normalizedName, track: h.track, scan: h.scan })));
+                const kScan = new Map();                                // finding -> scan time of the record that set it
+                ctx.qxRecords = { dead: 0, deadOpen: 0, old: 0 };
+                for (const [i, { h, a }] of recs.entries()) {
+                    const rows = h.d || [];
                     hosts++;
                     ctx.matched.add(a.normalizedName);                  // in scope and scanned: its findings are replaced
                     if (h.scan && h.scan > (scans.get(a.normalizedName) || '')) scans.set(a.normalizedName, h.scan);
                     // Qualys often has two records for one machine (IP scan + Cloud Agent) that map to the same register asset:
-                    // keep the higher scores, and for the same finding an open status beats Fixed.
+                    // keep the higher scores; for the same finding the most recently scanned record decides (v4.62)
                     const inf = ctx.assetInfo.get(a.normalizedName), old = prevSum.get(a.normalizedName) || {};
                     const tr = h.tr ?? old.truRisk ?? 0, cr = h.cr ?? old.criticality ?? 0;
                     if (!inf) ctx.assetInfo.set(a.normalizedName, { assetId: h.a || a.assetId, truRisk: tr, criticality: cr });
                     else { inf.truRisk = Math.max(inf.truRisk || 0, tr || 0); inf.criticality = Math.max(inf.criticality || 0, cr || 0); }
+                    const R = Q[i];
+                    if (R.dead) { ctx.qxRecords.dead++; ctx.qxRecords.deadOpen += rows.filter(r => r[3] !== 'FIXED').length; continue; }   // a left-over Cloud Agent record: not counted
+                    const s = h.scan || '';
                     for (const [qid, type, sev, status, proto, port, qds, first, last, times, lastFixed] of rows) {
                         const q = kb.get(String(qid)) || {};
                         const k = `${a.normalizedName}|${qid}|${proto}|${port}`;
                         const prev = ctx.dets.get(k);
-                        if (prev && RemediationVerifier.ACTIVE(prev.status) && !RemediationVerifier.ACTIVE(status)) continue;
+                        if (prev) {
+                            const ps = kScan.get(k) || '';
+                            if (s < ps) continue;                                                           // an older record: the newer one decides
+                            if (s === ps && RemediationVerifier.ACTIVE(prev.status) && !RemediationVerifier.ACTIVE(status)) continue;   // scanned together: open beats Fixed
+                        }
+                        kScan.set(k, s);
                         const t0 = AutomoxService.time(first), t1 = status === 'FIXED' ? (AutomoxService.time(lastFixed) || now) : now;
                         ctx.dets.set(k, {
                             k, asset: a.normalizedName, qid: String(qid), proto, port, sev, qvs: qds || 0, cvss: +q.cvss || 0, status, type, first, last,
-                            age: t0 ? Math.max(0, Math.floor((t1 - t0) / day)) : 0, times, patchable: !!q.patchable, cves: (q.cves || []).slice(0, 40)
+                            age: t0 ? Math.max(0, Math.floor((t1 - t0) / day)) : 0, times, patchable: !!q.patchable, cves: (q.cves || []).slice(0, 40),
+                            ...(R.old && RemediationVerifier.ACTIVE(status) ? { rec: { t: h.track || '?', scan: s, ip: h.ip || '' } } : {})     // only on an older Qualys record
                         });
                         if (!ctx.qids.has(String(qid))) ctx.qids.set(String(qid), {
                             qid: String(qid), title: q.title || '', sev: q.sev || sev, solution: q.solution || '', threat: q.threat || '', category: q.category || '',
@@ -6150,6 +6187,7 @@
                         });
                     }
                 }
+                ctx.qxRecords.old = [...ctx.dets.values()].filter(d => d.rec).length;
                 const m = pkg.meta || {};
                 const rec = {
                     file: 'Qualys API sync', source: 'api', syncId: m.syncId, scope: m.scope || '', at: m.at || new Date().toISOString(), hosts,

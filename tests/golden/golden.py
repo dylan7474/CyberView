@@ -151,6 +151,7 @@ async def probe_pages(b, base, demo, server=False):
     b.new_source = await b.js("UI.q.state")
     if b.lean is not None:
         b.lean["eolCmp"] = await b.js("goldenEolCompare()", 900)
+        b.lean["qxRecords"] = await b.js("goldenQxRecords()", 300)
     return {"classic": classic, "new": new}
 
 
@@ -335,6 +336,9 @@ async def server(url, update, user, password):
         eo = str(L.get("eol") or "")
         print(f"  {'PASS' if eo.startswith('ok') else 'FAIL'} End of life report page: ▾ on every column, CSV of every machine, tiles filter, no hardware ({eo})")
         ok &= eo.startswith('ok')
+        qr = str(L.get("qxRecords") or "")
+        print(f"  {'PASS' if qr == 'ok' else 'FAIL'} Several Qualys records for one machine: the rules (same cases as the server's), and the sync apply: newest record decides, a left-over agent record is not counted, an older IP record's own finding is marked, in either order ({qr})")
+        ok &= qr == 'ok'
         ec = str(L.get("eolCmp") or "")
         print(f"  {'PASS' if ec.startswith('ok') else 'FAIL'} End of life report: the server's EOL software, tiles, OS releases and machines = the classic page's way from every finding, for every team ({ec})")
         ok &= ec.startswith('ok')

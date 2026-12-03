@@ -535,6 +535,39 @@
         return { vec, rows, automox: !!(UI.data && UI.data.plan) };
     };
 
+    // v4.62 several Qualys records for one machine: the rules (same cases as tests/test_qualys_records.py), then the real
+    // sync apply on a made-up package (nothing saved: the import's last step is caught), with the records in both orders
+    window.goldenQxRecords = async function () {
+        const bad = [];
+        const CASES = [
+            [[['a', 'Cloud Agent', '2026-11-30T10:00:00Z'], ['a', 'Cloud Agent', '2026-08-04T10:00:00Z']], [[false, false], [true, true]]],
+            [[['b', 'Cloud Agent', '2026-11-30T10:00:00Z'], ['b', 'IP', '2026-11-04T10:00:00Z']], [[false, false], [false, true]]],
+            [[['c', 'Cloud Agent', '2026-11-30T10:00:00Z'], ['c', 'IP', '2026-11-25T10:00:00Z']], [[false, false], [false, false]]],
+            [[['d', 'IP', '2026-11-30T10:00:00Z'], ['d', 'IP', '2026-06-01T10:00:00Z']], [[false, false], [false, true]]],
+            [[['e', 'Cloud Agent', '2026-11-30T10:00:00Z'], ['e', 'Cloud Agent', '']], [[false, false], [false, false]]],
+            [[['f', 'AGENT', '2026-11-30T10:00:00Z'], ['f', 'AGENT', '2026-10-20T10:00:00Z'], ['g', 'Cloud Agent', '2026-08-01T10:00:00Z']], [[false, false], [true, true], [false, false]]]];
+        CASES.forEach(([recs, want], i) => { const got = App.qxRecordRules(recs.map(([n, track, scan]) => ({ n, track, scan }))).map(r => [r.dead, r.old]);
+            if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(`rules case ${i + 1}: ${JSON.stringify(got)}`); });
+        const reg = StorageService.live().filter(r => r.originalName).slice(0, 3);
+        if (reg.length < 3) return 'not enough machines';
+        const [X, Y, Z] = reg, H = (r, track, scan, d) => ({ id: track + scan + r.normalizedName, a: '', n: r.originalName, ip: '10.9.9.9', os: r.os || '', track, scan, d });
+        const row = (qid, status) => [String(qid), 'Confirmed', 3, status, '', '', 50, '2026-06-01T00:00:00Z', '2026-11-01T00:00:00Z', 3, status === 'FIXED' ? '2026-11-29T00:00:00Z' : ''];
+        const hosts = [H(X, 'Cloud Agent', '2026-11-30T10:00:00Z', [row(990001, 'FIXED')]), H(X, 'Cloud Agent', '2026-08-04T10:00:00Z', [row(990001, 'ACTIVE'), row(990002, 'ACTIVE')]),
+                       H(Y, 'Cloud Agent', '2026-11-30T10:00:00Z', [row(990003, 'FIXED')]), H(Y, 'IP', '2026-11-10T10:00:00Z', [row(990003, 'ACTIVE'), row(990004, 'ACTIVE')]),
+                       H(Z, 'Cloud Agent', '2026-11-30T10:00:00Z', [row(990005, 'FIXED')]), H(Z, 'IP', '2026-11-30T10:00:00Z', [row(990005, 'ACTIVE')])];
+        const run = async (list) => {
+            let got = null; const fin = app.finishVulnImport, sv = StorageService.save;
+            app.finishVulnImport = async (ctx) => { got = ctx; return {}; }; StorageService.save = () => { };
+            try { await app.applyQualysPackage({ meta: { syncId: 'golden' }, qids: [], hosts: list }); } finally { app.finishVulnImport = fin; StorageService.save = sv; }
+            const st = (r, q) => { const d = [...got.dets.values()].find(x => x.asset === r.normalizedName && x.qid === String(q)); return d ? d.status + (d.rec ? ' rec:' + d.rec.t : '') : 'none'; };
+            return [st(X, 990001), st(X, 990002), st(Y, 990003), st(Y, 990004), st(Z, 990005), got.qxRecords.dead].join(' | ');
+        };
+        const want = 'FIXED | none | FIXED | ACTIVE rec:IP | ACTIVE | 1';
+        const a = await run(hosts), b = await run(hosts.slice().reverse());
+        if (a !== want) bad.push('apply: ' + a);
+        if (b !== want) bad.push('apply, records the other way round: ' + b);
+        return bad.length ? bad.join('; ') : 'ok';
+    };
     window.goldenNew = async function () {
         UI.forceFull = true;            // v4.46: the numbers worked out in this browser (the server's are checked against them separately)
         const out = { clock: new Date(T()).toISOString(), presets: {} };

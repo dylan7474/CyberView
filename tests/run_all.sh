@@ -20,11 +20,12 @@ echo "CVE lookup, unit:"
 python3 tests/test_cve.py > /tmp/cv-cve-tests.txt 2>&1 && echo "  PASS $(grep -c '^PASS' /tmp/cv-cve-tests.txt) CVE lookup tests" || { grep -v '^PASS' /tmp/cv-cve-tests.txt; fail=1; }
 python3 tests/test_msrc.py > /tmp/cv-msrc-tests.txt 2>&1 && echo "  PASS $(grep -c '^PASS' /tmp/cv-msrc-tests.txt) Microsoft update tests" || { grep -v '^PASS' /tmp/cv-msrc-tests.txt; fail=1; }
 python3 tests/test_qualys_evidence.py > /tmp/cv-evidence-tests.txt 2>&1 && echo "  PASS $(grep -c '^PASS' /tmp/cv-evidence-tests.txt) Qualys evidence tests" || { grep -v '^PASS' /tmp/cv-evidence-tests.txt; fail=1; }
+python3 tests/test_insights.py > /tmp/cv-insights-tests.txt 2>&1 && echo "  PASS $(grep -c '^PASS' /tmp/cv-insights-tests.txt) Red Hat Insights tests" || { grep -v '^PASS' /tmp/cv-insights-tests.txt; fail=1; }
 python3 tests/golden/golden.py check || fail=1
 [ "${1:-}" = "--no-server" ] && exit $fail
 
 ENVF=$(mktemp)
-printf 'DB_PASSWORD=%s\nBIND_ADDRESS=127.0.0.1\nHTTPS_PORT=18943\nHTTP_PORT=18980\nCERT_HOST=localhost\nEOL_SYNC_HOURS=0\nREDHAT_SYNC_HOURS=0\nEPSS_SYNC_HOURS=0\nAUTOMOX_SYNC_HOURS=0\nAUTOMOX_API_KEY=golden-test-not-a-real-key\nAUTOMOX_BASE_URL=http://127.0.0.1:9/none\nKEV_SYNC_HOURS=0\nMSRC_BASE_URL=http://127.0.0.1:9/none\n' "$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$ENVF"
+printf 'DB_PASSWORD=%s\nBIND_ADDRESS=127.0.0.1\nHTTPS_PORT=18943\nHTTP_PORT=18980\nCERT_HOST=localhost\nEOL_SYNC_HOURS=0\nREDHAT_SYNC_HOURS=0\nEPSS_SYNC_HOURS=0\nAUTOMOX_SYNC_HOURS=0\nAUTOMOX_API_KEY=golden-test-not-a-real-key\nINSIGHTS_OFFLINE_TOKEN=golden-test-not-a-real-token\nINSIGHTS_SYNC_HOUR=-1\nAUTOMOX_BASE_URL=http://127.0.0.1:9/none\nKEV_SYNC_HOURS=0\nMSRC_BASE_URL=http://127.0.0.1:9/none\n' "$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$ENVF"
 cleanup() {
   docker compose --env-file "$ENVF" -p cvtest down -v --rmi local >/dev/null 2>&1
   docker run --rm -v "$PWD":/w alpine sh -c 'rm -rf /w/certs' >/dev/null 2>&1 || true     # the proxy writes its self-signed cert as root

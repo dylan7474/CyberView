@@ -378,7 +378,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.60.0"></script>
+<script src="app.js?v=4.61.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -565,6 +565,7 @@ class PriorityModel {
 }
 
 // ------------------------------------------------------------------ the page
+const insights = { isRhel: (os) => /red\s*hat|\brhel\b/i.test(String(os || '')) };
 const UI = {
     view: 'work', arg: '', _hist: [], _skipHash: null, fixTab: (() => { try { return localStorage.getItem('cyberview.new.fixtab') || 'mach'; } catch (e) { return 'mach'; } })(), team: 'ALL', M: null, saved: null, data: null, stale: false, seq: 0,
     work: { p: 'ALL', kev: false, overdue: false, q: '', shown: 40, open: new Set(), fam: true },
@@ -600,7 +601,7 @@ const UI = {
         if (this._skipHash === h) { this._skipHash = null; return; }          // openFix / openMachine drew it already
         const m = h.match(/^(fix|machine|task)\/(.+)$/);                     // v4.52: a fix or a machine, full page (v4.57 a task)
         if (m) { this.view = m[1]; try { this.arg = decodeURIComponent(m[2]); } catch (e) { this.arg = m[2]; } this.render(); return; }
-        const v0 = h === 'home' ? 'work' : ['data', 'machines', 'model', 'work', 'cve', 'tasks', 'accepted', 'eol', 'eoldates'].includes(h) ? h : h === 'reports' ? 'eol' : 'work';
+        const v0 = h === 'home' ? 'work' : ['data', 'machines', 'model', 'work', 'cve', 'tasks', 'accepted', 'eol', 'eoldates', 'rhel'].includes(h) ? h : h === 'reports' ? 'eol' : 'work';
         const v = this.SETUP.includes(v0) && !this.isAdmin ? 'work' : v0;          // v4.50: Setup is for administrators
         if (v !== v0) StorageService.toast('Setup is for administrators: ask one to change the data sources, machines or priority model.');
         this.view = v; this.render();
@@ -751,7 +752,7 @@ const UI = {
             + tab('cve', 'CVEs', 'On our machines?', 'd-target', null, this.view === 'cve')
             + tab('tasks', 'Tasks', 'Who is fixing what?', 'b-list-checks', this._myOver ? [this._myOver, this._myOver + ' of my tasks overdue'] : null, this.view === 'tasks' || this.view === 'task')
             + tab('accepted', 'Accepted risks', 'Still the right call?', 'b-check-circle', this._raDue ? [this._raDue, this._raDue + ' expired or expiring within 30 days'] : null, this.view === 'accepted')
-            + tab('eol', 'Reports', 'End of life', 'd-calendar-x', null, this.REPORTS.includes(this.view))
+            + tab('eol', 'Reports', 'End of life, RHEL', 'd-calendar-x', null, this.REPORTS.includes(this.view))
             + (this.isAdmin ? `<span class="arrow" aria-hidden="true" style="opacity:.35">|</span>` + tab(setupOn ? this.view : 'data', 'Setup', 'Data, machines, priorities', 'd-sliders-horizontal', setupN ? [setupN, `${badN ? badN + ' data source(s) to check, ' : ''}${gapN} machine(s) to put right`] : null, setupOn) : '');
         { const bar = document.getElementById('steps'), on = bar.querySelector('.step.on');      // on a phone, bring the current step into view
           if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = Math.max(0, on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2); }
@@ -784,7 +785,7 @@ const UI = {
         if (!this.saved) return;          // not started yet (a sync finishing during the first load)
         this.paintSteps();
         const el = document.getElementById('page'), seq = ++this.seq;
-        const V = { data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork, cve: this.vCve, fix: this.vFix, machine: this.vMachine, tasks: this.vTasks, task: this.vTask, accepted: this.vAccepted, eol: this.vEol, eoldates: this.vEolDates }[this.view];
+        const V = { data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork, cve: this.vCve, fix: this.vFix, machine: this.vMachine, tasks: this.vTasks, task: this.vTask, accepted: this.vAccepted, eol: this.vEol, eoldates: this.vEolDates, rhel: this.vRhel }[this.view];
         try {
             if (!this.data || this.data.team !== this.team) el.innerHTML = '<p class="loading">Working it out…</p>';
             const html = await V.call(this);
@@ -792,7 +793,7 @@ const UI = {
             el.innerHTML = (this.SETUP.includes(this.view) ? this.setupTabs() : '') + html;
             if (this.view === 'model') this.paintModel();
             if (this.view === 'machine') this.invPaint();
-            if (this.view === 'fix' && this._fixCtx) { const { q, list } = this._fixCtx; app.inspRedHat(q, list).catch(() => { }); this.msrcFill().catch(e => console.warn('[msrc]', e)); }
+            if (this.view === 'fix' && this._fixCtx) { const { q, list } = this._fixCtx; app.inspRedHat(q, list).catch(() => { }); this.msrcFill().catch(e => console.warn('[msrc]', e)); this.rhFill().catch(e => console.warn('[insights]', e)); }
             this.paintFoot();
             this.bindCharts(el);
             if (this.view === 'work' || this.SETUP.includes(this.view)) this.paintSteps();      // badges follow the newest numbers
@@ -923,7 +924,7 @@ const UI = {
     MLABEL: { machine: 'Machine', team: 'Team', service: 'Service', tier: 'Tier', exposure: 'Exposure', environment: 'Environment', os: 'OS', automox: 'Automox', seen: 'Last seen' },
     MORDER: { seen: ['In the last 7 days', '8–30 days ago', '31–90 days ago', 'Over 90 days ago', 'Never'] },
     mfAll() {
-        if (!this.mach.f) { let o = {}; try { o = JSON.parse(localStorage.getItem('cyberview.new.mfilter') || '{}') || {}; } catch (e) { } this.mach.f = { needs: o.needs || {}, ours: o.ours || {}, inv: o.inv || {}, work: o.work || {}, task: o.task || { status: { vals: [...RemediationService.OPEN] } }, acc: o.acc || {}, eol: o.eol || {} }; }
+        if (!this.mach.f) { let o = {}; try { o = JSON.parse(localStorage.getItem('cyberview.new.mfilter') || '{}') || {}; } catch (e) { } this.mach.f = { needs: o.needs || {}, ours: o.ours || {}, inv: o.inv || {}, work: o.work || {}, task: o.task || { status: { vals: [...RemediationService.OPEN] } }, acc: o.acc || {}, eol: o.eol || {}, rhel: o.rhel || {} }; }
         return this.mach.f;
     },
     mfSet(tab, key, f) {
@@ -932,8 +933,9 @@ const UI = {
         this.mach.shown = 150; this.work.shown = 40; this.mfClose(); if (tab === 'inv') this.invPaint(); else this.render();
     },
     // v4.55: the same ▾ filters for the machine investigation's findings (tab 'inv'); else a machine list
-    mfDef(tab) { if (tab === 'eol') return { cols: this.ECOLS, col: (k, x) => this.ecol(k, x), label: this.ELABEL, order: this.EORDER }; if (tab === 'acc') return { cols: this.ACOLS, col: (k, a) => this.acol(k, a), label: this.ALABEL, order: this.AORDER }; if (tab === 'task') return { cols: this.TCOLS, col: (k, t) => this.tcol(k, t), label: this.TLABEL, order: this.TORDER }; if (tab === 'work') return { cols: this.WCOLS, label: this.WLABEL, order: this.WORDER }; return tab === 'inv' ? { cols: this.ICOLS, col: (k, g) => this.icol(k, g), label: this.ILABEL, order: this.IORDER } : { cols: this.MCOLS, col: (k, r, G) => this.mcol(k, r, G), label: this.MLABEL, order: this.MORDER }; },
+    mfDef(tab) { if (tab === 'rhel') return { cols: this.HCOLS, col: (k, x) => this.hcol(k, x), label: this.HLABEL, order: this.HORDER }; if (tab === 'eol') return { cols: this.ECOLS, col: (k, x) => this.ecol(k, x), label: this.ELABEL, order: this.EORDER }; if (tab === 'acc') return { cols: this.ACOLS, col: (k, a) => this.acol(k, a), label: this.ALABEL, order: this.AORDER }; if (tab === 'task') return { cols: this.TCOLS, col: (k, t) => this.tcol(k, t), label: this.TLABEL, order: this.TORDER }; if (tab === 'work') return { cols: this.WCOLS, label: this.WLABEL, order: this.WORDER }; return tab === 'inv' ? { cols: this.ICOLS, col: (k, g) => this.icol(k, g), label: this.ILABEL, order: this.IORDER } : { cols: this.MCOLS, col: (k, r, G) => this.mcol(k, r, G), label: this.MLABEL, order: this.MORDER }; },
     mfPass(f, key, r, G, tab) {
+        if (tab === 'rhel') { const v = this.hcol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) : f.vals.includes(v); }
         if (tab === 'eol') { const v = this.ecol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) : f.vals.includes(v); }
         if (tab === 'acc') { const v = this.acol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) : f.vals.includes(v); }
         if (tab === 'task') { const v = this.tcol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) : f.vals.includes(v); }
@@ -978,7 +980,7 @@ const UI = {
     // the ▾ menu of a column: tick the values to keep (counts are of the machines the other filters leave), or type text
     mfOpen(tab, key, btn) {
         this.mfClose();
-        const C = tab === 'inv' ? this._it : tab === 'work' ? this._wfac : tab === 'task' ? this._tt : tab === 'acc' ? this._at : tab === 'eol' ? this._et : this._mt; if (!C) return;
+        const C = tab === 'inv' ? this._it : tab === 'work' ? this._wfac : tab === 'task' ? this._tt : tab === 'acc' ? this._at : tab === 'eol' ? this._et : tab === 'rhel' ? this._ht : this._mt; if (!C) return;
         const Df = this.mfDef(tab), LB = Df.label, F = this.mfAll()[tab][key];
         let cnt;
         if (tab === 'work') cnt = new Map(Object.entries(C[key] || {}));          // counts from the whole list (the server's facets)
@@ -1631,7 +1633,11 @@ const UI = {
     // ---------- v4.59 Reports: End of life (the classic End of Life page, without hardware). Operating systems from the
     // register and the end-of-life dates (EolDates, as the classic page), EOL software from the server's answer
     // (/api/q/eol: open "EOL/Obsolete" findings); risk-accepted machines left out, as in the official numbers.
-    REPORTS: ['eol'],
+    REPORTS: ['eol', 'rhel'],
+    reportTabs(cur) {
+        const T = [['eol', 'd-calendar-x', 'End of life'], ['rhel', 'd-cpu', 'Red Hat Insights']];
+        return `<div class="row mb no-print" role="tablist" aria-label="Reports">${T.map(([v, i, l]) => `<button class="btn ${cur === v ? 'primary' : ''}" role="tab" aria-selected="${cur === v}" onclick="UI.go('${v}')">${ic(i)} ${l}</button>`).join('')}<span class="tiny muted">More reports (status, team risk, patch coverage) will join here.</span></div>`;
+    },
     eol: { sel: new Set(), shown: 150 },
     ECOLS: ['machine', 'team', 'tier', 'service', 'os', 'support', 'secend', 'problem', 'sw', 'action'],
     ELABEL: { machine: 'Machine', team: 'Team', tier: 'Tier', service: 'Service', os: 'Operating system', support: 'OS support', secend: 'Security fixes end', problem: 'Problem', sw: 'EOL software', action: 'Action' },
@@ -1713,7 +1719,7 @@ const UI = {
             <td><span class="machine">${esc(this.ecol('machine', x))}</span>${this.pen(x.r.normalizedName)}</td><td class="small">${esc(this.ecol('team', x))}</td><td class="small">${esc(this.ecol('tier', x))}</td><td class="small">${esc(this.ecol('service', x))}</td>
             <td class="small">${esc(this.ecol('os', x))}</td><td class="small nowrap">${esc(this.ecol('support', x))}</td><td class="small nowrap">${esc(this.ecol('secend', x) === '–' ? '–' : this.ecol('secend', x) === 'Ended' ? 'Ended' : EolDates.fmt(this.ecol('secend', x)))}</td>
             <td class="small">${esc(this.ecol('problem', x))}</td><td class="small">${esc(this.ecol('sw', x)).slice(0, 120)}</td><td class="small">${esc(this.ecol('action', x))}</td></tr>`;
-        const reportTabs = `<div class="row mb no-print" role="tablist" aria-label="Reports"><button class="btn primary" role="tab" aria-selected="true">${ic('d-calendar-x')} End of life</button><span class="tiny muted">More reports (status, team risk, patch coverage) will join here.</span></div>`;
+        const reportTabs = this.reportTabs('eol');
         return reportTabs + this.head(0, 'Reports · End of life', `${this.team === 'ALL' ? 'Estate' : esc(this.team) + ' team'} end of life report`, `Operating systems that have ended or end within a year, and end-of-life software found by scans, for ${esc(this.team === 'ALL' ? 'all teams' : this.team)}. ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.${E.hidden ? ` ${fmtNum(E.hidden)} risk-accepted machine${E.hidden === 1 ? ' is' : 's are'} left out.` : ''}`,
                 `<button class="btn" onclick="UI.eolPrint()" title="The whole report: Save as PDF in the print dialog">${ic('b-printer')} Print / PDF</button>`)
             + (E.failed.length ? `<div class="note warn mb">⚠ Could not reach endoflife.date for ${esc(E.failed.join(', '))}: the last saved dates are used where there are some.</div>` : '')
@@ -1761,6 +1767,61 @@ const UI = {
             due = RemediationService.dueFor({ type: 'eol', secEnd: worst === 0 ? true : undefined }); }
         box.innerHTML = await this.trackHTML(T, new Map(), due);
         box.scrollIntoView({ block: 'nearest' });
+    },
+    // ---------- v4.61 Reports › Red Hat Insights: every RHEL machine of the team: in Insights?, checked in?, advisories
+    // waiting, and Qualys against Insights (open CVEs). From /api/q/insights (the last sync, matched on the server).
+    rh: { shown: 200 },
+    HCOLS: ['machine', 'team', 'os', 'checkin', 'adv', 'reboot', 'agree'],
+    HLABEL: { machine: 'Machine', team: 'Team', os: 'Operating system', checkin: 'Insights', adv: 'Security advisories', reboot: 'Reboot', agree: 'Qualys and Insights' },
+    HORDER: { checkin: ['✖ Not registered in Insights', '⚠ Not checked in for over 7 days', '✓ Checked in within 7 days'], adv: ['Critical or important waiting', 'Moderate or low only', 'None waiting', '– not in Insights'],
+              agree: ['Both have extra CVEs', 'Qualys reports more', 'Insights reports more', 'Agree', '– not in Insights'], reboot: ['⟲ Reboot needed', '– No'] },
+    hcol(k, x) {
+        switch (k) {
+            case 'machine': return x.label;
+            case 'team': return x.team;
+            case 'os': return x.os || '–';
+            case 'checkin': return !x.in ? '✖ Not registered in Insights' : x.ok ? '✓ Checked in within 7 days' : '⚠ Not checked in for over 7 days';
+            case 'adv': return !x.in ? '– not in Insights' : x.rhsaCrit ? 'Critical or important waiting' : x.rhsa ? 'Moderate or low only' : 'None waiting';
+            case 'reboot': return x.reboot ? '⟲ Reboot needed' : '– No';
+            case 'agree': return !x.in ? '– not in Insights' : x.qOnly && x.iOnly ? 'Both have extra CVEs' : x.qOnly ? 'Qualys reports more' : x.iOnly ? 'Insights reports more' : 'Agree';
+        }
+        return '';
+    },
+    async vRhel() {
+        const head = this.reportTabs('rhel') + this.head(0, 'Reports · Red Hat Insights', `${this.team === 'ALL' ? 'Estate' : esc(this.team) + ' team'} RHEL machines in Red Hat Insights`, 'Is every RHEL machine registered and checking in, which Red Hat advisories are waiting, and where Qualys and Insights disagree about the CVEs.');
+        if (!(this.data && this.data.lean) || !(await this.rhOn())) return head + '<div class="card pad"><p class="small t2" style="margin:0">Red Hat Insights is not set up on this server. An administrator runs <code>./deploy.sh insights token</code> on the server.</p></div>';
+        const j = await this.qGet('api/q/insights?' + new URLSearchParams({ team: this.team }));
+        if (!j) return head + '<div class="card pad"><p class="small">✖ Could not read the Insights answer. Try again.</p></div>';
+        if (!j.last) return head + `<div class="card pad"><p class="small t2" style="margin:0">No Insights sync yet.${this.canEdit ? ' Start one in Setup › Data › Red Hat Insights.' : ''}</p></div>`;
+        const F = this.mfAll().rhel, all = j.rows, can = this.canEdit; this._ht = { pre: all, G: null };
+        const list = this.mfApply(all, 'rhel', null).sort((a, b) => (a.in ? 1 : 0) - (b.in ? 1 : 0) || (a.ok ? 1 : 0) - (b.ok ? 1 : 0) || b.rhsaCrit - a.rhsaCrit || a.label.localeCompare(b.label));
+        this._hlist = list; this._hj = j;
+        const n = (f) => all.filter(f).length;
+        const tileOn = (k, v) => { const f = F[k]; return Object.keys(F).length === 1 && f && f.vals && f.vals.length === v.length && v.every(x => f.vals.includes(x)); };
+        const tile = (k, v, l, cnt, sub) => { const on = tileOn(k, v); return `<button class="card pad pcard${on ? ' on' : ''}" aria-pressed="${on}" onclick="UI.rhTile('${k}', ${esc(JSON.stringify(v))})"><div class="row between"><strong>${l}</strong><span class="mono" style="font-size:20px;font-weight:800">${fmtNum(cnt)}</span></div><div class="tiny muted" style="margin-top:4px">${sub}${on ? ' · <strong>✓ shown</strong>' : ''}</div></button>`; };
+        const th = (k) => `<th class="nowrap">${this.HLABEL[k]} <button class="fbtn no-print ${F[k] ? 'on' : ''}" onclick="event.stopPropagation(); UI.mfOpen('rhel', '${k}', this)" aria-label="Filter ${this.HLABEL[k]}">▾${F[k] ? ' filtered' : ''}</button></th>`;
+        const chips = Object.entries(F).map(([k, f]) => `<button class="chip" onclick="UI.mfSet('rhel', '${k}', null)" title="Remove this filter">${esc(this.HLABEL[k] || k)}: ${esc(f.q !== undefined ? '“' + f.q + '”' : f.vals.length <= 2 ? f.vals.join(', ') : f.vals.slice(0, 2).join(', ') + ' +' + (f.vals.length - 2))} ✕</button>`).join('');
+        const shown = list.slice(0, this.rh.shown);
+        const row = (x) => `<tr class="click" data-n="${esc(x.name)}" onclick="UI.inv.tab = 'rh'; UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(x.label)}</span>${this.pen(x.name)}<div class="tiny muted">${esc(x.service)}</div></td><td class="small">${esc(x.team)}</td><td class="small">${esc(x.os || '–')}${x.insightsOs ? `<div class="tiny muted">Insights: ${esc(x.insightsOs)}</div>` : ''}</td>
+            <td class="small">${esc(x.in ? x.checkin : '✖ Not registered')}</td><td class="small">${x.in ? `${fmtNum(x.rhsa)}${x.rhsaCrit ? ` <strong>(${fmtNum(x.rhsaCrit)} critical or important)</strong>` : ''}` : '–'}</td><td class="small">${x.reboot ? '⟲ needed' : '–'}</td>
+            <td class="small">${x.in ? `= ${fmtNum(x.both)} both · Q ${fmtNum(x.qOnly)} Qualys only · R ${fmtNum(x.iOnly)} Insights only` : `Qualys ${fmtNum(x.qCves)} CVEs`}</td></tr>`;
+        const un = j.unmatched || [];
+        return head + `<p class="tiny muted">From the Insights sync of ${esc(String(j.last.at).slice(0, 16).replace('T', ' '))} UTC: ${fmtNum(j.systems)} systems in Insights. RHEL machines are found by their OS in the register, or because Insights knows them. Risk-accepted machines are included.</p>
+            <div class="grid g3 mb">${tile('checkin', ['✖ Not registered in Insights'], '✖ Not in Insights', n(x => !x.in), 'RHEL machines Insights does not know')}${tile('checkin', ['⚠ Not checked in for over 7 days'], '⚠ Not checking in', n(x => x.in && !x.ok), 'no check-in for over 7 days')}${tile('adv', ['Critical or important waiting'], '◐ Critical or important advisories', n(x => x.rhsaCrit > 0), 'machines with one waiting')}
+                ${tile('reboot', ['⟲ Reboot needed'], '⟲ Reboot needed', n(x => x.reboot), 'after installing an advisory')}${tile('agree', ['Qualys reports more', 'Both have extra CVEs'], 'Q Qualys reports more', n(x => x.in && x.qOnly > 0), 'CVEs Insights says do not apply: possible false positives')}${tile('agree', ['Insights reports more', 'Both have extra CVEs'], 'R Insights reports more', n(x => x.in && x.iOnly > 0), 'CVEs Qualys has not reported: scan gaps')}</div>
+            <div class="card"><div class="pad row between"><h2 style="margin:0">RHEL machines: ${fmtNum(list.length)} of ${fmtNum(all.length)}</h2><span class="row no-print"><button class="btn sm" onclick="UI.rhCsv()" ${list.length ? '' : 'disabled'}>${ic('b-download-simple')} CSV</button></span></div>
+                ${chips ? `<div class="fchips no-print">${chips}<button class="linkbtn small" onclick="UI.mfClear('rhel')">Clear all filters</button></div>` : ''}
+                <div class="scroll"><table class="tbl"><thead><tr>${this.HCOLS.map(th).join('')}</tr></thead><tbody>${shown.map(row).join('') || `<tr><td colspan="7" class="empty">${all.length ? 'No machine matches these filters.' : 'No RHEL machine in this team.'}</td></tr>`}</tbody></table></div>
+                ${list.length > shown.length ? `<div class="pad row between no-print"><span class="small muted">Showing ${fmtNum(shown.length)} of ${fmtNum(list.length)} (the CSV has them all)</span><button class="btn" onclick="UI.rh.shown = 1e9; UI.render()">Show all</button></div>` : ''}</div>
+            ${un.length ? `<div class="card"><div class="pad"><h2 style="margin:0">In Insights, not matched to a machine (${fmtNum(un.length)})</h2><p class="tiny muted" style="margin:4px 0 0">Every team: a system Insights knows that CyberView could not match by name or IP. Missing from the register, or named differently.</p></div>
+                <div class="scroll"><table class="tbl"><thead><tr><th>Insights system</th><th>OS</th><th>Last check-in</th></tr></thead><tbody>${un.slice(0, 200).map(u => `<tr><td class="small">${esc(u.fqdn || u.name)}</td><td class="small">${esc(u.os || '–')}</td><td class="small nowrap">${esc(String(u.seen || '').slice(0, 10) || '–')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+    },
+    rhTile(k, v) { const A = this.mfAll(), f = A.rhel[k]; const on = Object.keys(A.rhel).length === 1 && f && f.vals && f.vals.length === v.length && v.every(x => f.vals.includes(x)); A.rhel = on ? {} : { [k]: { vals: v } }; try { localStorage.setItem('cyberview.new.mfilter', JSON.stringify(A)); } catch (e) { } this.rh.shown = 200; this.render(); },
+    rhCsv() {
+        const rows = [['Machine', 'Name', 'Team', 'Service', 'OS (register)', 'OS (Insights)', 'In Insights', 'Check-in', 'Last check-in', 'Security advisories', 'Critical or important', 'Reboot needed', 'Qualys CVEs', 'Insights CVEs', 'Both', 'Qualys only', 'Insights only', 'Insights known exploits']];
+        (this._hlist || []).forEach(x => rows.push([x.name, x.label, x.team, x.service, x.os, x.insightsOs, x.in ? 'yes' : 'no', x.checkin, String(x.seen || '').slice(0, 19), x.rhsa, x.rhsaCrit, x.reboot ? 'yes' : '', x.qCves, x.iCves, x.both, x.qOnly, x.iOnly, x.iKev]));
+        this.download(`cyberview-red-hat-insights-${(this.team === 'ALL' ? 'all-teams' : this.team).replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`, this.csvText(rows), 'text/csv');
+        StorageService.toast(`Exported ${fmtNum(rows.length - 1)} machines`);
     },
     // Setup › End-of-life dates (administrators): used before endoflife.date, e.g. a paid extension or a vendor bulletin
     async vEolDates() {
@@ -2233,6 +2294,32 @@ const UI = {
     },
     // v4.53 Microsoft Security Update Guide: the KB for each Windows version these machines run (the server asks Microsoft with
     // the CVE numbers only and caches a day; the OS names are matched on the server, never sent out)
+    // ---------- v4.61 Red Hat Insights: is it set up on this server (asked once)
+    async rhOn() { if (this._rhCfg === undefined) { try { const r = await fetch('api/insights/status'); const j = r.ok ? await r.json() : {}; this._rhCfg = !!(j.configured || (j.last && j.last.systems)); } catch (e) { this._rhCfg = false; } } return this._rhCfg; },
+    // the fix page: on each RHEL machine, the Red Hat advisory that fixes this fix's CVEs (from the last Insights sync)
+    async rhFill() {
+        const c = this._fixCtx, cells = () => document.querySelectorAll('#page [data-rh]'); if (!c || !cells().length) return;
+        const qm = (this.data && this.data.vd && this.data.vd.qmap) || new Map();
+        const qs = c.g.family ? [c.g.newest, ...c.g.members.filter(m => m !== c.g.newest)].map(m => qm.get(m.qid) || {}) : [c.q];
+        const ids = [...new Set(qs.flatMap(qq => (qq.cves || []).map(x => String(x.id || x).toUpperCase())))].slice(0, 200), key = c.key;
+        if (!ids.length) { cells().forEach(td => { if (/…/.test(td.textContent)) td.innerHTML = '<span class="muted">– no CVE to look up</span>'; }); return; }
+        let j; try { const r = await fetch('api/q/insights/fix?' + new URLSearchParams({ cves: ids.join(',') })); j = r.ok ? await r.json() : null; } catch (e) { j = null; }
+        if (!this._fixCtx || this._fixCtx.key !== key) return;
+        c.rh = j;
+        const word = (n) => { const x = j && j.by[n]; if (!x) return j && j.last ? '– Insights does not list these CVEs here' : '– no Insights sync yet';
+            return x.advs.length ? x.advs.map(a => `<strong>${esc(a.id)}</strong>${a.sev ? ' · ' + esc(a.sev) : ''}${a.reboot ? ' · ⟲ reboot' : ''}`).join('<br>') : '⚠ affected, no advisory yet'; };
+        cells().forEach(td => { if (/…/.test(td.textContent)) td.innerHTML = word(td.dataset.rh); });
+        const box = document.getElementById('rh-box'); if (!box || !j) return;
+        const adv = new Map(); Object.values(j.by).forEach(x => x.advs.forEach(a => { if (!adv.has(a.id)) adv.set(a.id, { ...a, n: 0 }); adv.get(a.id).n++; }));
+        const L = [...adv.values()].sort((a, b) => b.n - a.n);
+        box.hidden = false;
+        box.innerHTML = `<h2 style="margin:0 0 6px">${ic('d-cpu')} Red Hat Insights</h2>` + (L.length ? `<p class="small t2" style="margin:0 0 6px">On the RHEL machines Insights knows, these Red Hat advisories fix this. Install with <code>dnf update --advisory=ID</code> (RHEL 8 and 9; <code>yum update --advisory=ID</code> on RHEL 7).</p>
+            <table class="tbl"><thead><tr><th>Advisory</th><th>Severity</th><th>Reboot</th><th style="text-align:right">Machines</th><th></th></tr></thead><tbody>${L.slice(0, 20).map(a => `<tr><td><strong>${esc(a.id)}</strong><div class="tiny muted">${esc(a.syn || '')}</div></td><td class="small">${esc(a.sev || '–')}</td><td class="small">${a.reboot ? '⟲ needed' : '–'}</td><td class="mono" style="text-align:right">${fmtNum(a.n)}</td>
+            <td><button class="btn sm" onclick="UI.copyText('dnf update -y --advisory=${esc(a.id)}')">Copy dnf command</button></td></tr>`).join('')}</tbody></table>`
+            : `<p class="small t2" style="margin:0">${j.last ? 'Insights has no advisory for these CVEs on the machines it knows.' : 'No Insights sync yet: Setup › Data › Red Hat Insights.'}</p>`)
+            + `<p class="tiny muted" style="margin:6px 0 0">From the Insights sync of ${esc(String((j.last || {}).at || '–').slice(0, 16).replace('T', ' '))} UTC.</p>`;
+    },
+    async copyText(t) { try { await navigator.clipboard.writeText(t); StorageService.toast('Copied'); } catch (e) { prompt('Copy this', t); } },
     async msrcFill() {
         const c = this._fixCtx; if (!c || StorageService.mode !== 'server') return;
         const win = c.rows.filter(({ x }) => /windows/i.test(c.reg(x.d.asset).os || ''));
@@ -2292,12 +2379,13 @@ const UI = {
     fixCsv() {
         const c = this._fixCtx; if (!c) return;
         const MS = c.msrc && c.msrc.byOs, msKb = (os) => MS ? [...new Set((MS[String(os || '').slice(0, 200)] || []).map(m => m.kb))].join('; ') : '';
-        const evK = this.evQids(c.g).join(','), evOn = this.evGot('q', evK);
-        const rows = [['Machine', 'Team', 'Service', 'OS', 'Priority', 'Due', 'Automox', 'When', 'Why', 'Packages', 'First found', 'Age (days)', 'QIDs', ...(MS ? ['Microsoft update'] : []), ...(evOn ? ['Qualys evidence'] : [])]];
+        const evK = this.evQids(c.g).join(','), evOn = this.evGot('q', evK), RH = c.rh && c.rh.by;
+        const rhTxt = (n) => { const x = RH[n]; return !x ? '' : x.advs.length ? x.advs.map(a => a.id + (a.reboot ? ' (reboot)' : '')).join('; ') : 'affected, no advisory yet'; };
+        const rows = [['Machine', 'Team', 'Service', 'OS', 'Priority', 'Due', 'Automox', 'When', 'Why', 'Packages', 'First found', 'Age (days)', 'QIDs', ...(MS ? ['Microsoft update'] : []), ...(RH ? ['Red Hat advisory'] : []), ...(evOn ? ['Qualys evidence'] : [])]];
         c.rows.forEach(({ x, a }) => { const r = c.reg(x.d.asset);
             rows.push([r.originalName || x.d.asset, r.owner || 'Unknown', r.service || 'Unclassified', r.os || '', 'P' + x.e.p, x.e.due ? new Date(x.e.due).toISOString().slice(0, 10) : '',
                 a ? ({ will: 'will install', later: 'later', blocked: 'blocked', manual: 'by hand', done: 'installed' }[a.b] || a.b) : '', a && a.when ? new Date(a.when).toISOString().slice(0, 10) : '', a ? a.why || '' : '', a ? (a.pkgs || []).join('; ') : '',
-                String(x.d.first || '').slice(0, 10), x.d.age || 0, (x.qids || [x.d.qid]).join(' '), ...(MS ? [msKb(r.os)] : []), ...(evOn ? [this.evPlain(this.evFor('q', evK, x.d.asset, x.qids || [x.d.qid]))] : [])]); });
+                String(x.d.first || '').slice(0, 10), x.d.age || 0, (x.qids || [x.d.qid]).join(' '), ...(MS ? [msKb(r.os)] : []), ...(RH ? [rhTxt(x.d.asset)] : []), ...(evOn ? [this.evPlain(this.evFor('q', evK, x.d.asset, x.qids || [x.d.qid]))] : [])]); });
         this.download(`machines-${String(c.g.family ? c.g.title : 'qid-' + c.g.qid).replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(0, 60)}.csv`, this.csvText(rows), 'text/csv');
         StorageService.toast(`Exported ${fmtNum(c.rows.length)} machines`);
     },
@@ -2327,6 +2415,7 @@ const UI = {
         const rep = g.family ? g.newest : g, q = D.vd.qmap.get(rep.qid) || {}, can = this.canEdit;
         const list = g.items.map(x => x.d);
         this._fixCtx = { g, q, list, key };
+        const rhCol = D.lean && await this.rhOn() && g.items.some(x => insights.isRhel((D.regMap.get(x.d.asset) || {}).os));
         app.inspectCtx = { qid: String(rep.qid), list: list.filter(d => String(d.qid) === String(rep.qid)), vd: D.vd };
         // Automox, machine by machine (the classic Patch Plan's own rules)
         let axm = null; if (Demo.api() && !D.lean) { try { if (await AutomoxService.ensure()) axm = AutomoxService.match(); } catch (e) { axm = null; } }
@@ -2403,17 +2492,18 @@ const UI = {
                 <div class="prose">${q.solution ? linkify(esc(plain(q.solution))) : '<span class="muted">Qualys gives no solution text for this one: use the public fix data below.</span>'}</div>
                 <div id="insp-rh"></div></div>
             <div class="card pad" id="msrc-box" hidden></div>
+            <div class="card pad" id="rh-box" hidden></div>
             <div class="card pad"><div class="row between"><h2 style="margin:0">${ic('d-chart-line-up')} Public fix data</h2><button class="btn sm" onclick="UI.intel(this)">${ic('b-magnifying-glass')} Look up</button></div>
                 <div id="intel-box" class="small t2" style="margin-top:8px">Fix versions and advisories from NVD, CISA KEV, FIRST EPSS, Red Hat and OSV.dev. Only the CVE numbers are sent.</div></div>
             <div class="card pad"><div class="row between"><h2 style="margin:0">${ic('d-sliders-horizontal')} AI remediation plan</h2><span class="row"><button class="btn sm" onclick="UI.ai('qid', '${esc(String(rep.qid))}')">Generate</button><button class="btn sm" title="Ask again" onclick="UI.ai('qid', '${esc(String(rep.qid))}', true)">${ic('b-arrows-clockwise')}</button></span></div>
                 <div id="ai-out" data-key="qid:${esc(String(rep.qid))}" class="small" style="margin-top:8px">${app.aiCache.get('qid:' + rep.qid) || '<span class="t2">A rollout plan across these machines: order, batching by service and OS, change risk, steps per OS, and how to verify. Uses the AI settings from the classic site (Chrome\'s on-device AI by default).</span>'}</div></div>`)
             + panel('mach', `<div class="card"><div class="pad row between"><div><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(g.machines.size)})</h2><p class="tiny muted" style="margin:4px 0 0">Click a machine for everything open on it. ✎ edits it.${D.lean && rows.length > 300 ? ` The first 300 of ${fmtNum(rows.length)}, most urgent first: Machine list and CSV download them all.` : ''}</p></div>
                 <span class="row">${this.evBar('q', this.evQids(g).join(','))}<button class="btn sm" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn sm" onclick="UI.fixCsv()">${ic('b-download-simple')} CSV</button></span></div>
-                <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Priority</th><th>Automox</th><th class="hide-sm">Found</th>${this.evGot('q', this.evQids(g).join(',')) ? '<th>Qualys evidence</th>' : ''}</tr></thead><tbody>
+                <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Priority</th><th>Automox</th><th class="hide-sm">Found</th>${rhCol ? '<th>Red Hat advisory</th>' : ''}${this.evGot('q', this.evQids(g).join(',')) ? '<th>Qualys evidence</th>' : ''}</tr></thead><tbody>
                 ${(D.lean ? rows.slice(0, 300) : rows).map(({ x, a }) => { const r = reg(x.d.asset), nn = AssetNotes.forFinding(x.d.asset, x.d.qid).length;
                     const st = !a ? '<span class="muted">–</span>' : `<strong>${{ will: '⟳ will install', later: `${ic('b-clock')} later`, blocked: '⚠ blocked', manual: ic('b-hand') + ' by hand', done: '✓ installed' }[a.b] || esc(a.b)}</strong>${a.when ? ' · ' + esc(day(a.when)) : ''}<div class="tiny muted">${esc(a.why || '')}${a.pkgs.length ? ' · ' + esc(a.pkgs.slice(0, 2).join(', ')) : ''}</div>`;
                     return `<tr class="click" data-n="${esc(x.d.asset)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(r.originalName || x.d.asset)}</span>${this.pen(x.d.asset)}${nn ? ` <span class="chip" title="Comments on this finding">${ic('b-chat-circle-text')} ${nn}</span>` : ''}<div class="tiny muted">${esc(r.owner || 'Unknown')} · ${esc(r.service || 'Unclassified')} · ${esc(String(r.os || '').slice(0, 40))}${x.n > 1 ? ` · ${fmtNum(x.n)} findings` + (g.family ? ' (QID ' + esc(x.qids.join(', ')) + ')' : '') : g.family ? ' · QID ' + esc(x.d.qid) : ''}</div></td>
-                        <td>${this.pBadge(x.e.p, x.e.word)}<div class="tiny">${this.dueTxt(x.e.due)}</div></td><td class="small">${st}</td><td class="hide-sm small nowrap">${esc(String(x.d.first || '').slice(0, 10))}<div class="tiny muted">${fmtNum(x.d.age || 0)} d</div></td>${this.evGot('q', this.evQids(g).join(',')) ? `<td onclick="event.stopPropagation()" style="min-width:260px">${this.evHTML(this.evFor('q', this.evQids(g).join(','), x.d.asset, x.qids || [x.d.qid]), true)}</td>` : ''}</tr>`; }).join('')}
+                        <td>${this.pBadge(x.e.p, x.e.word)}<div class="tiny">${this.dueTxt(x.e.due)}</div></td><td class="small">${st}</td><td class="hide-sm small nowrap">${esc(String(x.d.first || '').slice(0, 10))}<div class="tiny muted">${fmtNum(x.d.age || 0)} d</div></td>${rhCol ? `<td class="small" data-rh="${esc(x.d.asset)}">${insights.isRhel(r.os) ? '<span class="muted">…</span>' : '<span class="muted">–</span>'}</td>` : ''}${this.evGot('q', this.evQids(g).join(',')) ? `<td onclick="event.stopPropagation()" style="min-width:260px">${this.evHTML(this.evFor('q', this.evQids(g).join(','), x.d.asset, x.qids || [x.d.qid]), true)}</td>` : ''}</tr>`; }).join('')}
                 </tbody></table></div></div>`)
             + panel('bg', `<div class="card pad"><h2>${ic('b-warning')} What it is</h2>
                 <div class="kv"><div><span>Machines</span><b>${fmtNum(g.machines.size)}</b></div><div><span>Severity</span><b>${esc(String(q.sev || '–'))}${q.cves?.[0]?.cvss ? ' · CVSS ' + esc(q.cves[0].cvss) : ''}</b></div><div><span>Patch released</span><b>${relDate(q.patchReleased)}</b></div><div><span>Oldest finding</span><b>${fmtNum(Math.max(0, ...list.map(d => d.age || 0)))} d</b></div></div>
@@ -2572,11 +2662,16 @@ const UI = {
             chk(eolWord[0], 'OS support', eolWord[1], `${esc(r.os || 'OS not known')}${eol && eol.secEnd && typeof eol.secEnd === 'string' ? ' · security fixes until ' + esc(EolDates.fmt(eol.secEnd)) : ''}`),
             chk(P(1) || od ? 'bad' : P(2) ? 'warn' : 'ok', 'Risk', groups.length ? `${fmtNum(groups.length)} fix${groups.length === 1 ? '' : 'es'} open` : 'Nothing open', `${[1, 2, 3, 4].map(n => `P${n} ${fmtNum(P(n))}`).join(' · ')}${od ? ` · <strong>✖ ${fmtNum(od)} overdue</strong>` : ''}`),
             chk(gapsR.length ? 'warn' : 'ok', 'Register', gapsR.length ? 'Missing: ' + gapsR.join(', ') : 'Complete', `${esc(r.owner || 'no team')} · ${esc(r.service || 'Unclassified')} · ${esc(tierL || 'tier not set (counts as Tier 2)')} · ${esc(r.exposure || 'Unknown')}`)];
-        this._inv = { name, r, groups, D, fixed, acc, hist, dev, pend, tasks, notes, eol, eolWord, seen, nFind, P, od, gapsR };
+        // v4.61 Red Hat Insights, for RHEL machines (or any machine Insights knows)
+        const rh = lean && await this.rhOn() ? await this.qGet('api/q/insights?' + new URLSearchParams({ machine: name })) : null;
+        const rhOn = !!(rh && rh.rhel), RW = rh && rh.row;
+        if (rhOn) checks.push(chk(!rh.last ? 'info' : !RW.in ? 'bad' : !RW.ok ? 'warn' : RW.rhsaCrit ? 'warn' : 'ok', 'Red Hat Insights', !rh.last ? 'No Insights sync yet' : esc(RW.checkin),
+            RW && RW.in ? `${fmtNum(RW.rhsa)} security advisor${RW.rhsa === 1 ? 'y' : 'ies'}${RW.rhsaCrit ? ` (${fmtNum(RW.rhsaCrit)} critical or important)` : ''}${RW.reboot ? ' · reboot needed' : ''}` : rh.last ? 'Register it: insights-client --register' : ''));
+        this._inv = { name, r, groups, D, fixed, acc, hist, dev, pend, tasks, notes, eol, eolWord, seen, nFind, P, od, gapsR, rh: rhOn ? rh : null };
         this._it = { pre: groups, G: null };
-        const T = ['open', 'fixed', 'ax', 'tasks', 'hist'].includes(I.tab) ? I.tab : 'open';
+        const T = ['open', 'fixed', 'ax', 'tasks', 'hist', ...(rhOn ? ['rh'] : [])].includes(I.tab) ? I.tab : 'open';
         const openAcc = acc.filter(a => /accept/i.test(a.status || '')), dd = (v) => esc(String(v || '').slice(0, 10)) || '–';
-        const tabs = [['open', `${ic('b-wrench')} Open findings (${fmtNum(groups.length)})`], ['fixed', `${ic('b-check-circle')} Fixed and accepted (${fmtNum(fixed.length)} · ${fmtNum(acc.length)})`], ['ax', `${ic('d-cpu')} Automox (${fmtNum(pend.length)})`], ['tasks', `${ic('b-list-checks')} Tasks and comments (${fmtNum(tasks.length)} · ${fmtNum(notes.length)})`], ['hist', `${ic('b-clock')} History (${fmtNum(hist.length)})`]];
+        const tabs = [['open', `${ic('b-wrench')} Open findings (${fmtNum(groups.length)})`], ['fixed', `${ic('b-check-circle')} Fixed and accepted (${fmtNum(fixed.length)} · ${fmtNum(acc.length)})`], ['ax', `${ic('d-cpu')} Automox (${fmtNum(pend.length)})`], ['tasks', `${ic('b-list-checks')} Tasks and comments (${fmtNum(tasks.length)} · ${fmtNum(notes.length)})`], ['hist', `${ic('b-clock')} History (${fmtNum(hist.length)})`], ...(rhOn ? [['rh', `${ic('d-cpu')} Red Hat Insights (${fmtNum(RW && RW.rhsa || 0)})`]] : [])];
         const panel = (id, h, html) => `<div class="dbody inv-panel" data-ipanel="${id}" ${T === id ? '' : 'hidden'}><h2 class="print-only">${h}</h2>${html}</div>`;
         const tbl = (head, rows, empty) => `<div class="scroll"><table class="tbl"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${head.length}" class="empty">${empty}</td></tr>`}</tbody></table></div>`;
         const chg = (c) => !c ? '' : typeof c === 'object' ? Object.entries(c).map(([k, v]) => v && typeof v === 'object' && ('from' in v || 'to' in v) ? `<strong>${esc(k)}</strong>: ${esc(String(v.from ?? '–'))} → ${esc(String(v.to ?? '–'))}` : `<strong>${esc(k)}</strong>: ${esc(JSON.stringify(v)).slice(0, 120)}`).join('<br>') : esc(String(c));
@@ -2601,6 +2696,7 @@ const UI = {
                     : `<p class="small t2" style="margin:0">${r.patchNA ? 'Cannot take an Automox agent (appliance or network device).' : Demo.api() ? 'No Automox agent matched to this machine.' : 'Automox needs the CyberView server.'}</p>`}</div>
                 ${pend.length ? `<div class="card"><div class="pad row between"><h2 style="margin:0">Patches waiting (${fmtNum(pend.length)})</h2><button class="btn sm no-print" onclick="UI.invCsv('ax')">${ic('b-download-simple')} CSV</button></div>${tbl(['Patch', 'Version', 'Severity', 'CVEs', 'Notes'], pend.map(x => `<tr><td class="small">${esc(x.n || '')}</td><td class="small mono">${esc(x.v || '')}</td><td class="small">${esc(x.sev || '–')}</td><td class="mono small">${fmtNum(typeof x.cves === 'number' ? x.cves : (x.cves || []).length)}${x.kev ? ' <span class="chip hot">⚑ KEV</span>' : ''}</td><td class="tiny t2">${raw(x).replace(/^ · /, '') || '–'}</td></tr>`), '')}</div>` : ''}
                 <div class="card pad"><h2>${ic('d-target')} Seen by</h2>${seen && seen.miss && seen.miss.length ? `<span class="st ${seen.all ? 'bad' : 'warn'}">${ic(seen.all ? 'b-x-circle' : 'b-warning')} ${esc(app.missLabel(seen))}</span>` : `<span class="st ok">${ic('b-check-circle')} Seen recently</span>`}${seen ? app.missLines(seen, true).map(l => `<div class="tiny muted">${esc(l)}</div>`).join('') : ''}</div>`)
+            + (rhOn ? panel('rh', 'Red Hat Insights', this.rhPanel(rh)) : '')
             + panel('tasks', 'Tasks and comments', `<div class="card pad"><div class="row between"><h2 style="margin:0">${ic('b-list-checks')} Tasks (${fmtNum(tasks.length)})</h2>${this.canEdit && groups.length ? `<button class="btn sm no-print" onclick="UI.invTrack()">＋ Task for this machine</button>` : ''}</div><div id="track-box" class="no-print"></div>${tbl(['Task', 'Status', 'Assignee', 'Due', 'This machine'], tasks.map(t => { const a = t.assets.find(x => x.name === name); return `<tr class="click" data-id="${esc(t.id)}" onclick="UI.openTask(this.dataset.id)"><td class="small"><strong>${esc(t.id)}</strong> ${esc(t.title)}</td><td class="small">${esc(t.status)}</td><td class="small">${esc(t.assignee || '–')}</td><td class="small nowrap">${esc(t.due || '–')}</td><td class="small">${a ? esc(a.state === 'fixed' ? '✓ fixed' : a.state || '') : ''}</td></tr>`; }), 'No tasks include this machine.')}</div>
                 <div class="card pad"><h2>${ic('b-chat-circle-text')} Comments (${fmtNum(notes.length)})</h2>
                 ${notes.map(n => `<div class="note-item">${esc(n.text)}<div class="by">${esc(AssetNotes.who(n.by))} · ${esc(String(n.at || '').slice(0, 16).replace('T', ' '))}${n.qid ? ' · on QID ' + esc(n.qid) : ''}</div></div>`).join('') || '<p class="small muted" style="margin:0">No comments yet.</p>'}
@@ -2654,8 +2750,12 @@ const UI = {
         const evOn = kind === 'open' && this.evGot('m', V.name);
         if (kind === 'open') rows = [['Priority', 'Fix', 'QIDs', 'CVE', 'Exploited', 'Automox', 'Due', 'Overdue', 'Why', ...(evOn ? ['Qualys evidence'] : [])],  ...(this._invList || V.groups).map(g => ['P' + g.p, plain(g.title), (g.qids || [g.qid]).join(' '), g.cve || '', this.icol('exploited', g), g._ax, g.due ? new Date(g.due).toISOString().slice(0, 10) : '', g.overdue ? 'yes' : '', (g.why || []).join('; '), ...(evOn ? [this.evPlain(this.evFor('m', V.name, V.name, g.qids || [g.qid]))] : [])])];
         else if (kind === 'fixed') rows = [['No longer found after', 'QID', 'Fix', 'Severity', 'Port', 'First found', 'CVEs'], ...V.fixed.map(f => [String(f.last).slice(0, 10), f.qid, plain(f.title), f.sev, f.port, String(f.first).slice(0, 10), (f.cves || []).join(' ')])];
+        else if (kind === 'rh') { const H = V.rh || {}, cmp = H.compare || { both: [], qOnly: [], iOnly: [] };
+            rows = [['Kind', 'ID', 'Type', 'Severity', 'Reboot', 'CVEs', 'Synopsis or note'], ...(H.adv || []).map(a => ['Advisory', a.id, a.type, a.sev, a.reboot ? 'yes' : '', a.cves, a.syn]),
+                ...cmp.both.map(c => ['CVE', c, '', '', '', '', 'Qualys and Insights']), ...cmp.qOnly.map(c => ['CVE', c, '', '', '', '', 'Qualys only (Insights: not affected or not evaluated)']),
+                ...cmp.iOnly.map(c => { const x = (H.cves || []).find(y => y.id === c) || {}; return ['CVE', c, '', x.impact || '', '', '', 'Insights only (Qualys has not reported it)' + (x.adv && x.adv.length ? ': ' + x.adv.join(' ') : '')]; })]; }
         else rows = [['Patch', 'Version', 'Severity', 'CVEs', 'Known exploited', 'Reboot', 'Ignored', 'Deferred to'], ...V.pend.map(x => [x.n, x.v, x.sev, typeof x.cves === 'number' ? x.cves : (x.cves || []).length, x.kev ? 'yes' : '', x.reboot ? 'yes' : '', x.ignored ? 'yes' : '', x.deferred || ''])];
-        this.download(`machine-${nm}-${kind === 'open' ? 'open-findings' : kind === 'fixed' ? 'fixed' : 'automox-patches'}.csv`, this.csvText(rows), 'text/csv');
+        this.download(`machine-${nm}-${kind === 'open' ? 'open-findings' : kind === 'fixed' ? 'fixed' : kind === 'rh' ? 'red-hat-insights' : 'automox-patches'}.csv`, this.csvText(rows), 'text/csv');
         StorageService.toast(`Exported ${fmtNum(rows.length - 1)} rows`);
     },
     // ---------- v4.60 Qualys evidence: what Qualys found for each open finding (installed version, path, registry value),
@@ -2696,6 +2796,26 @@ const UI = {
             `<div class="tiny t2">QID ${esc(x.qid)}${r.port ? ` · port ${esc(r.port)}/${esc(r.proto)}` : ''} · last found ${esc(String(r.last).slice(0, 10))}</div><div class="evtxt">${esc(r.text || '(Qualys gave no detail for this finding)')}${r.cut ? '\n… (cut short)' : ''}</div>`).join('')).join('')}</details>`;
     },
     evPlain(items) { return !items ? '' : items.map(x => x.rows.map(r => (items.length > 1 || x.rows.length > 1 ? `QID ${x.qid}${r.port ? ' port ' + r.port : ''}: ` : '') + (r.text || '')).join('\n')).join('\n'); },
+    // the machine page's Red Hat Insights tab
+    rhPanel(rh) {
+        const S = rh.system, R = rh.row, C = rh.compare || { both: [], qOnly: [], iOnly: [] }, dd = (v) => esc(String(v || '').slice(0, 16).replace('T', ' ')) || '–';
+        if (!rh.last) return `<div class="card pad"><p class="small t2" style="margin:0">No Red Hat Insights sync yet. An administrator can start one in Setup › Data.</p></div>`;
+        if (!S) return `<div class="card pad"><h2>${ic('d-cpu')} Red Hat Insights</h2><p><span class="st bad">✖ Not registered in Insights</span></p><p class="small t2">This RHEL machine is not among the ${fmtNum(rh.systems)} systems Insights knows (matched by name, then IP). Register it on the machine with <code>insights-client --register</code>, or check its name.</p></div>`;
+        const sevR = { Critical: 0, Important: 1, Moderate: 2, Low: 3 }, adv = (rh.adv || []).slice().sort((a, b) => (a.type === 'security' ? 0 : 1) - (b.type === 'security' ? 0 : 1) || (sevR[a.sev] ?? 9) - (sevR[b.sev] ?? 9) || String(b.date).localeCompare(String(a.date)));
+        const sec = adv.filter(a => a.id.startsWith('RHSA')).map(a => a.id);
+        const box = (title, list, note, st) => `<div class="card pad"><div class="tiny t2" style="text-transform:uppercase;font-weight:700">${title}</div><div style="font-size:22px;font-weight:800" class="mono">${fmtNum(list.length)}</div><div class="tiny muted">${note}</div>
+            ${list.length ? `<details class="ev"><summary>Show the CVEs</summary><div class="evtxt">${esc(list.join('\n'))}</div></details>` : ''}</div>`;
+        return `<div class="card pad"><div class="row between"><h2 style="margin:0">${ic('d-cpu')} Red Hat Insights</h2><button class="btn sm no-print" onclick="UI.invCsv('rh')">${ic('b-download-simple')} CSV</button></div>
+                <div class="kv"><div><span>Insights system</span><b>${esc(S.fqdn || S.name)}</b></div><div><span>OS (Insights)</span><b>${esc(S.os || '–')}</b></div><div><span>Check-in</span><b>${esc(R.checkin)}</b></div>
+                <div><span>Last package upload</span><b>${dd(S.patch && S.patch.upload)}</b></div><div><span>Security advisories</span><b>${fmtNum(R.rhsa)}${R.rhsaCrit ? ` (${fmtNum(R.rhsaCrit)} critical or important)` : ''}</b></div><div><span>Reboot needed</span><b>${R.reboot ? '⟲ yes, after updating' : '– no'}</b></div></div>
+                <p class="tiny muted" style="margin:6px 0 0">From the Insights sync of ${dd(rh.last.at)} UTC.</p></div>
+            <h3 class="mt">Qualys and Insights compared (open CVEs)</h3>
+            <div class="grid g3 mb">${box('= Both report', C.both, 'agreed', 'ok')}${box('Q Qualys only', C.qOnly, 'Insights says not affected or has not evaluated it: a possible Qualys false positive, or Insights is out of date')}${box('R Insights only', C.iOnly, 'Qualys has not reported it: a scan gap, or Qualys has no check for it yet')}</div>
+            <div class="card"><div class="pad row between"><h2 style="margin:0">Advisories to install (${fmtNum(adv.length)})</h2>${sec.length ? `<button class="btn sm no-print" onclick="UI.copyText(${esc(JSON.stringify('dnf update -y ' + sec.map(x => '--advisory=' + x).join(' ')))})" title="RHEL 8 and 9 (yum on RHEL 7)">Copy dnf command for the ${fmtNum(sec.length)} security advisories</button>` : ''}</div>
+            <div class="scroll"><table class="tbl"><thead><tr><th>Advisory</th><th>Type</th><th>Severity</th><th>Reboot</th><th style="text-align:right">CVEs</th><th>Released</th></tr></thead><tbody>
+            ${adv.map(a => `<tr><td><strong>${esc(a.id)}</strong><div class="tiny muted">${esc(a.syn || '')}</div></td><td class="small">${esc(a.type || '–')}</td><td class="small">${esc(a.sev || '–')}</td><td class="small">${a.reboot ? '⟲ needed' : '–'}</td><td class="mono" style="text-align:right">${fmtNum(a.cves)}</td><td class="small nowrap">${esc(a.date || '–')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Nothing to install. ✓</td></tr>'}
+            </tbody></table></div></div>`;
+    },
     invSummary() {
         const V = this._inv; if (!V) return '';
         const r = V.r, tier = StatusEngine.tierOf(r) ? 'Tier ' + StatusEngine.tierCode(r) : 'tier not set';

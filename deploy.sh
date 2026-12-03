@@ -34,6 +34,11 @@
 #   ./deploy.sh qualys watch         follow the running (or next) sync step by step; Ctrl+C to stop watching
 #   ./deploy.sh qualys unblock       allow syncs again after Qualys refused the login (when the password was right)
 #   ./deploy.sh qualys off           remove the user name and password
+#   ./deploy.sh insights             Red Hat Insights (read-only): show the setting
+#   ./deploy.sh insights token       store the offline token from console.redhat.com > API tokens (asked for, not shown)
+#   ./deploy.sh insights hour H      daily sync hour 0-23 (UTC), or off
+#   ./deploy.sh insights test        sign in to Red Hat from the server and count the systems
+#   ./deploy.sh insights off         remove the token
 #   ./deploy.sh clean                remove leftovers of older deployments (other folders, old versions, unused images). Data kept.
 #   ./deploy.sh clean --purge [--yes] ALSO delete this portal's database and containers: everything. Asks you to type a phrase.
 #                                    (every deploy already does the safe part of "clean" first)
@@ -55,7 +60,7 @@ while [ $# -gt 0 ]; do
     --http-port) HTTP_ARG="${2:?--http-port needs a number}"; shift ;;
     --cert-names) NAMES_ARG="${2:?--cert-names needs names or IPs, comma separated}"; shift ;;
     deploy|status|logs|backup|restore|users|stop|clean|automox|qualys) CMD="$1" ;;
-    -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
     *) ARGS+=("$1") ;;
   esac
   shift
@@ -112,7 +117,7 @@ db_running() { [ -n "$($DC ps -q db 2>/dev/null)" ] && [ "$($DC ps --status runn
 
 # v4.46.1: the API settings that travel with a backup (never the database password, ports, listen address or certificate
 # names: those belong to the server the backup is restored on)
-KEYS_RE='^(AUTOMOX_|QUALYS_|EOL_|REDHAT_|EPSS_|KEV_)[A-Z0-9_]*='
+KEYS_RE='^(AUTOMOX_|QUALYS_|EOL_|REDHAT_|EPSS_|KEV_|INSIGHTS_)[A-Z0-9_]*='
 KEYS_HEAD='# CyberView API settings'
 
 # do_backup [keys]: with "keys", the API settings go into FILE.keys.enc, locked with a passphrase asked for first
@@ -324,6 +329,29 @@ case "$CMD" in
       test) $DC exec -T app python3 /app/automox.py test ;;
       off) sed -i '/^AUTOMOX_API_KEY=/d' .env; say "key removed from .env"; app_restart ;;
       *) die "usage: ./deploy.sh automox [show|key|org ID|hours N|test|off]" ;;
+    esac
+    ;;
+  insights)
+    app_restart() { reload_env; if [ -n "$($DC ps -q app 2>/dev/null)" ]; then say "restarting the app with the new setting"; $DC up -d app >/dev/null; wait_healthy; else say "saved; it takes effect on the next ./deploy.sh"; fi; }
+    case "${ARGS[0]:-show}" in
+      show)
+        if grep -q '^INSIGHTS_OFFLINE_TOKEN=.' .env; then say "Red Hat Insights: offline token set (not shown)"; elif grep -q '^INSIGHTS_CLIENT_ID=.' .env; then say "Red Hat Insights: service account set"; else say "Red Hat Insights: no token (./deploy.sh insights token)"; fi
+        say "daily sync hour (UTC): ${INSIGHTS_SYNC_HOUR:-5}" ;;
+      token)
+        [ -t 0 ] || die "run this in a terminal: it asks for the token"
+        read -r -s -p "Red Hat offline token (not shown): " k; echo
+        [ -n "$k" ] || die "no token entered"
+        [[ "$k" =~ ^[A-Za-z0-9._-]+$ ]] || die "that does not look like a Red Hat offline token (unexpected characters); nothing saved"
+        setenv INSIGHTS_OFFLINE_TOKEN "$k"; chmod 600 .env; unset k
+        say "token saved in .env (readable by root only)"; app_restart
+        say "check it with: ./deploy.sh insights test" ;;
+      hour)
+        h="${ARGS[1]:-}"
+        if [ "$h" = off ]; then setenv INSIGHTS_SYNC_HOUR -1; else [[ "$h" =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || die "usage: ./deploy.sh insights hour 0-23 | off"; setenv INSIGHTS_SYNC_HOUR "$h"; fi
+        app_restart ;;
+      test) $DC exec -T app python3 /app/insights.py test ;;
+      off) sed -i '/^INSIGHTS_OFFLINE_TOKEN=/d; /^INSIGHTS_CLIENT_ID=/d; /^INSIGHTS_CLIENT_SECRET=/d' .env; say "token removed from .env"; app_restart ;;
+      *) die "usage: ./deploy.sh insights [show|token|hour H|test|off]" ;;
     esac
     ;;
   qualys)

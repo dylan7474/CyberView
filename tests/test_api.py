@@ -157,6 +157,13 @@ if st == 200:
     check("investigation: without fixed= the answer stays as small as before", st2 == 200 and "history" not in m2 and "fixed" not in m2)
 else:
     print("NOTE investigation: /api/q/machine answered", st, "(no findings data yet on this stack); the golden run checks it")
+# v4.61 Red Hat Insights: the status never holds the token; viewers cannot sync or load
+st, ins = vw.call("GET", "/api/insights/status")
+check("insights: a viewer reads the status, and it holds no token", st == 200 and ins.get("configured") is True and "not-a-real-token" not in json.dumps(ins), (st, ins))
+st, _ = vw.call("POST", "/api/insights/sync", {})
+check("insights: a viewer cannot start a sync", st == 403, st)
+st, _ = vw.call("POST", "/api/insights/load", {"systems": []})
+check("insights: a viewer cannot load systems", st == 403, st)
 # v4.60 Qualys evidence: a viewer may ask (GET); with no Qualys connection the answer says so plainly
 st, ev = vw.call("GET", "/api/q/evidence?qids=106410")
 check("evidence: asked without a Qualys connection, a clear 503 'not set up' (never a crash or a login error)", st == 503 and ev.get("kind") == "setup" and "not set up" in ev.get("error", ""), (st, ev))

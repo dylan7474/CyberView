@@ -52,6 +52,10 @@ services:
       QUALYS_GATEWAY_URL: ${QUALYS_GATEWAY_URL:-}
       QUALYS_USERNAME: ${QUALYS_USERNAME:-}
       QUALYS_PASSWORD_B64: ${QUALYS_PASSWORD_B64:-}
+      INSIGHTS_OFFLINE_TOKEN: ${INSIGHTS_OFFLINE_TOKEN:-}       # Red Hat Insights (v4.61): offline token from console.redhat.com > API tokens
+      INSIGHTS_CLIENT_ID: ${INSIGHTS_CLIENT_ID:-}               # or a Red Hat service account instead of the token
+      INSIGHTS_CLIENT_SECRET: ${INSIGHTS_CLIENT_SECRET:-}
+      INSIGHTS_SYNC_HOUR: ${INSIGHTS_SYNC_HOUR:-5}               # UTC hour for the daily sync; -1 = off
       QUALYS_SCOPE_TAG_B64: ${QUALYS_SCOPE_TAG_B64:-}
       QUALYS_SYNC_HOUR: ${QUALYS_SYNC_HOUR:-}
       QUALYS_HOSTS_PER_PAGE: ${QUALYS_HOSTS_PER_PAGE:-100}

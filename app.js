@@ -1,7 +1,7 @@
         // CyberView engine and classic pages (v4.39.0): moved out of index.html unchanged so the new-look site (new/index.html)
         // can use the very same data, rules and editing code. index.html loads this file, then starts the classic app.
         // The release, shown by both sites (classic sidebar, new-look header). Bump it with server/app.py VERSION and the ?v= on both pages.
-        const APP_VERSION = '4.60.0', APP_VERSION_DATE = '3 Dec 2026';
+        const APP_VERSION = '4.61.0', APP_VERSION_DATE = '3 Dec 2026';
         // ==========================================
         // SINGLE INSTANCE CLASSES
         // ==========================================
@@ -7409,6 +7409,18 @@
                         result: run ? '⟳ syncing now' : err > last ? '✗ last attempt failed ' + W(err) : last ? `✓ ${fmtNum(ax.last.devices || 0)} devices, ${fmtNum(ax.last.pending || 0)} waiting patches` : 'no sync yet',
                         warn: !run && (err > last || !last), btn: canWrite ? "app.healthSync('ax')" : '' });
                 } else rows.push({ name: 'Automox devices and patches', how: api ? 'Automox API key not set on the server' : 'needs the CyberView server', last: 0, next: 0, sched: '', result: 'not connected', warn: false });
+                // Red Hat Insights (v4.61): our RHEL machines' advisories and CVEs, from Red Hat, by the server
+                if (api) {
+                    let ins = null; try { const r = await fetch('api/insights/status', { cache: 'no-store' }); if (r.ok) ins = await r.json(); } catch (e) { ins = null; }
+                    if (ins?.configured) {
+                        const last = StatusEngine.time(ins.last?.at), err = StatusEngine.time(ins.error?.at), run = !!ins.job?.running, hr = +ins.hour;
+                        const warns = ins.last?.warnings || [];
+                        rows.push({ name: 'Red Hat Insights', how: `Red Hat Insights API (${ins.how}), by the server, read only: each RHEL system's advisories and CVEs`, last, run, next: 0,
+                            sched: hr >= 0 ? `daily at ${String(hr).padStart(2, '0')}:00 UTC` : 'on demand only',
+                            result: run ? `⟳ syncing now: ${ins.job.phase || ''}${ins.job.total ? ` ${fmtNum(ins.job.count || 0)} of ${fmtNum(ins.job.total)}` : ''}` : err > last ? '✗ last attempt failed: ' + (ins.error.message || '') : last ? `✓ ${fmtNum(ins.last.systems || 0)} systems, ${fmtNum(ins.last.advisories || 0)} advisories, ${fmtNum(ins.last.cves || 0)} CVEs${warns.length ? ' · ⚠ ' + warns[0] : ''}` : 'no sync yet',
+                            warn: !run && (err > last || !last || warns.length > 0), btn: canWrite ? "app.healthSync('ins')" : '' });
+                    }
+                }
                 // End-of-life dates
                 let eolSt = null; if (EolDates.server()) { try { const r = await fetch('api/eol/status', { cache: 'no-store' }); if (r.ok) eolSt = await r.json(); } catch (e) { eolSt = null; } }
                 const eLast = EolDates.fetchedAt(), eHrs = +(eolSt?.scheduleHours || 0), eRun = !!eolSt?.job?.running, failed = eolSt?.last?.failed || [];
@@ -7462,6 +7474,11 @@
             async healthSync(k) {
                 if (k === 'qx') { await this.qxSync(); }
                 else if (k === 'ax') { await this.axSync(); }
+                else if (k === 'ins') {
+                    try { const r = await fetch('api/insights/sync', { method: 'POST', headers: { 'X-Requested-With': 'portal' } }); const j = await r.json().catch(() => ({}));
+                        if (!r.ok && r.status !== 409) throw new Error(j.error || 'refused (' + r.status + ')'); StorageService.toast('Syncing Red Hat Insights (a few minutes)…'); }
+                    catch (e) { StorageService.toast('Could not start the Insights sync: ' + e.message); }
+                }
                 else if (k === 'rh') {
                     try { const r = await fetch('api/redhat/sync', { method: 'POST' }); if (!r.ok && r.status !== 409) throw new Error('refused (' + r.status + ')'); RedHat.cache.clear(); StorageService.toast('Refreshing the watched CVEs from Red Hat…'); }
                     catch (e) { StorageService.toast('Could not start the Red Hat refresh: ' + e.message); }

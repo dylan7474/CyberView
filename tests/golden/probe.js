@@ -187,6 +187,57 @@
           UI.go('work'); await new Promise(r => setTimeout(r, 300));
           out.eol = bad.length ? bad.join('; ') : `ok (${E.rows.length} machines, ${act.length} to act on, ${nsw} EOL software rows over all teams)`;
         }
+        // v4.61 Red Hat Insights: made-up systems for real RHEL machines, then the report, the machine page and the fix page
+        { const bad = [], post = (systems) => fetch('api/insights/load', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'portal' }, body: JSON.stringify({ systems }) }).then(r => r.json());
+          const get = (q) => fetch('api/q/insights?' + q).then(r => r.json());
+          const rhel = StorageService.live().filter(r => insights.isRhel(r.os));
+          if (rhel.length < 2) bad.push(`only ${rhel.length} RHEL machines in the test data`);
+          else {
+            const t0 = (await get('team=ALL')).at, A = rhel[0], B = rhel[1], now = new Date(t0).toISOString(), old = new Date(t0 - 20 * 864e5).toISOString();     // the server's clock
+            const sys = (r, seen, cves, adv) => ({ id: 'sys-' + r.normalizedName, fqdn: r.normalizedName, name: r.normalizedName, ips: [], seen, os: 'RHEL 9.4', adv, cves });
+            await post([sys(A, now, [{ id: 'CVE-2099-0001', adv: [], kev: false }], [])]);
+            const q0 = await get('machine=' + encodeURIComponent(A.normalizedName)), qc = (q0.compare || {}).qOnly || [];
+            if (!qc.length) bad.push('machine A has no Qualys CVEs to compare');
+            const mine = qc.slice(0, 2), ADV = { id: 'RHSA-2099:0001', type: 'security', sev: 'Important', reboot: true, cves: mine.length, syn: 'Important: test update', date: '2099-01-01' };
+            const r1 = await post([sys(A, now, [...mine.map(c => ({ id: c, adv: [ADV.id], kev: false, impact: 'Important' })), { id: 'CVE-2099-0001', adv: [], kev: true }], [ADV]), sys(B, old, [], []),
+                                   { id: 'ghost', fqdn: 'ghost.nowhere.example', name: 'ghost', ips: [], seen: now, os: 'RHEL 8.10', adv: [], cves: [] }]);
+            if (r1.systems !== 3) bad.push('load answered ' + JSON.stringify(r1));
+            const m = await get('machine=' + encodeURIComponent(A.normalizedName)), C = m.compare || {};
+            if (!(C.both && C.both.length === mine.length && C.qOnly.length === qc.length - mine.length && C.iOnly.join() === 'CVE-2099-0001')) bad.push('compare ' + JSON.stringify(C).slice(0, 200));
+            // the report
+            UI.team = 'ALL'; try { UI.mfAll().rhel = {}; } catch (e) { } UI._rhCfg = undefined; UI.view = 'rhel'; await UI.render();
+            const rows = UI._hj ? UI._hj.rows : [];
+            if (rows.length !== rhel.length) bad.push(`report ${rows.length} rows, ${rhel.length} RHEL machines`);
+            const W = (n) => rows.find(x => x.name === n) || {};
+            if (!(W(A.normalizedName).in && W(A.normalizedName).ok && W(A.normalizedName).rhsaCrit === 1 && W(A.normalizedName).reboot)) bad.push('row A ' + JSON.stringify(W(A.normalizedName)).slice(0, 160));
+            if (!/Not checked in for 20 days/.test(W(B.normalizedName).checkin || '')) bad.push('row B ' + W(B.normalizedName).checkin);
+            if (rows.filter(x => !x.in).length !== rhel.length - 2) bad.push('not-in count');
+            if (!(UI._hj.unmatched || []).some(u => u.fqdn === 'ghost.nowhere.example')) bad.push('unmatched system not listed');
+            if (document.querySelectorAll('#page th .fbtn').length !== 7) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾');
+            UI.rhTile('checkin', ['✖ Not registered in Insights']); await new Promise(r => setTimeout(r, 300)); await UI.render();
+            if (UI._hlist.length !== rhel.length - 2) bad.push(`not-in tile lists ${UI._hlist.length}`);
+            { const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.rhCsv(); } finally { UI.download = dl; }
+              const n = got[0] ? got[0].replace(/^\ufeff/, '').trim().split(/\r?\n/).length - 1 : -1; if (n !== UI._hlist.length) bad.push(`CSV ${n} of ${UI._hlist.length}`); }
+            UI.mfClear('rhel'); await new Promise(r => setTimeout(r, 300));
+            // the machine page: the check, the tab, the comparison
+            UI.inv.tab = 'rh'; await UI.openMachine(A.normalizedName); await new Promise(r => setTimeout(r, 500));
+            const pg = document.getElementById('page').innerText;
+            if (!/RED HAT INSIGHTS|Red Hat Insights/.test(pg) || !/Checked in today/.test(pg)) bad.push('machine page check');
+            if (!document.querySelector('[data-itab="rh"]') || document.querySelector('[data-ipanel="rh"]').hidden) bad.push('machine page tab');
+            if (!/RHSA-2099:0001/.test(document.querySelector('[data-ipanel="rh"]').innerText)) bad.push('advisory not listed');
+            // the fix page: the advisory per machine
+            const cv = mine[0], qm = (UI.data.vd && UI.data.vd.qmap) || new Map(); let qid = null; for (const [k, q] of qm) if ((q.cves || []).some(x => String(x.id || x).toUpperCase() === cv)) { qid = k; break; }
+            if (qid) {
+              await UI.openFix(String(qid)); await new Promise(r => setTimeout(r, 800));
+              const td = [...document.querySelectorAll('#page [data-rh]')].find(x => x.dataset.rh === A.normalizedName);
+              if (!td) bad.push('fix page: no Red Hat advisory cell for A (fix ' + qid + ')'); else if (!/RHSA-2099:0001/.test(td.innerText)) bad.push('fix page cell: ' + td.innerText);
+              if (document.getElementById('rh-box').hidden) bad.push('fix page: no Insights box');
+            } else bad.push('no QID for ' + cv);
+            await post([]); UI.inv.tab = 'open';
+          }
+          UI.go('work'); await new Promise(r => setTimeout(r, 300));
+          out.insights = bad.length ? bad.join('; ') : `ok (${rhel.length} RHEL machines)`;
+        }
         // v4.60 Qualys evidence: the button, one box per fix with the text, the CSV column; a stand-in answer (no Qualys here)
         { const bad = [], f0 = window.fetch, name = (UI._inv && UI._inv.name) || StorageService.live()[0].normalizedName;
           UI.ev = {};

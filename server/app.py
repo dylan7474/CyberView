@@ -30,13 +30,14 @@ import eol
 import epss
 import redhat
 import msrc
+import insights
 import qualys
 import kev
 import relational
 import rules
 import work
 
-VERSION = "4.60.0"
+VERSION = "4.61.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -172,7 +173,7 @@ def migrate(wait_seconds=90):
     while True:
         try:
             with conn_ctx() as c, c.cursor() as cur:
-                for stmt in SCHEMA + [automox.SCHEMA, qualys.SCHEMA, eol.SCHEMA, redhat.SCHEMA, msrc.SCHEMA, epss.SCHEMA, kev.SCHEMA]:
+                for stmt in SCHEMA + [automox.SCHEMA, qualys.SCHEMA, eol.SCHEMA, redhat.SCHEMA, msrc.SCHEMA, epss.SCHEMA, kev.SCHEMA, insights.SCHEMA]:
                     cur.execute(stmt)
             return
         except pymysql.err.OperationalError:
@@ -239,6 +240,7 @@ def _startup():
     eol.init(conn_ctx, audit)
     redhat.init(conn_ctx, audit)
     msrc.init(conn_ctx)
+    insights.init(conn_ctx, audit)
     epss.init(conn_ctx, audit)
     kev.init(conn_ctx, audit)
     threading.Thread(target=q_warm_loop, daemon=True).start()     # v4.46: the saved model's lists ready before anyone asks
@@ -1100,6 +1102,134 @@ def q_evidence(request: Request, machine: str = "", qids: str = "", team: str = 
             pass
     out = {"at": int(at * 1000), "cached": cached, "more": more, "machine": machine, "qids": want_q, "by": by,
            "unmatched": sum(1 for h in res if h not in m)}
+    return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+# ------------------------------------------------------------------ v4.61 Red Hat Insights (read-only)
+
+@app.get("/api/insights/status")
+def insights_status():
+    """Whether Insights is set up, the running sync and the last result. Never the token."""
+    return insights.status()
+
+
+@app.post("/api/insights/sync")
+def insights_sync(request: Request):
+    try:
+        started = insights.start(current_user(request))
+    except insights.RhError as e:
+        return JSONResponse({"error": str(e), "kind": e.kind}, status_code=400)
+    if not started:
+        return JSONResponse({"error": "A sync is already running", "job": insights.status()["job"]}, status_code=409)
+    return JSONResponse({"started": True}, status_code=202)
+
+
+@app.post("/api/insights/load")
+def insights_load(request: Request, body: dict = Body(...)):
+    """v4.61 Load Insights systems by hand (administrators; Insights must be set up): the golden tests, or a server that
+    cannot reach Red Hat. {"systems": [...]} in the stored shape (insights.norm_host + adv + cves)."""
+    u = getattr(request.state, "user", None) or {}
+    if u.get("role") != "admin" and not u.get("open"):
+        return JSONResponse({"error": "Administrators only"}, status_code=403)
+    if not insights.configured():
+        return JSONResponse({"error": "Red Hat Insights is not set up on this server"}, status_code=400)
+    systems = [x for x in body.get("systems") or [] if isinstance(x, dict) and x.get("id")]
+    for x in systems:
+        x.setdefault("adv", []); x.setdefault("cves", []); x.setdefault("ips", [])
+    meta = {"at": insights.now_iso(), "by": current_user(request), "systems": len(systems), "advisories": sum(len(x["adv"]) for x in systems),
+            "cves": sum(len(x["cves"]) for x in systems), "warnings": [], "loadedByHand": True}
+    with conn_ctx() as c, c.cursor() as cur:
+        insights.store(cur, systems, meta)
+        audit(cur, current_user(request), "insights-load", f"{len(systems)} systems")
+    return meta
+
+
+_RH = {"key": None}
+
+
+def _rh_ctx(D, found, qmap):
+    """The stored systems, machine -> system, and each machine's open Qualys CVEs; kept until the data or a sync changes."""
+    systems, last = insights.systems()
+    key = ((last or {}).get("at"), (last or {}).get("gen"), id(D), id(found))
+    if _RH["key"] == key:
+        return _RH
+    sfx = (D["org"].get("domainSuffixes") if isinstance(D["org"].get("domainSuffixes"), list) else [".local"])
+    reg = [r for r in D["register"] if isinstance(r, dict) and r.get("status") != "Retired"]
+    qc = {}
+    for d in found:
+        for c in (qmap.get(d["qid"]) or {}).get("cves") or []:
+            qc.setdefault(d["asset"], set()).add(str(c.get("id") if isinstance(c, dict) else c).upper())
+    _RH.update(key=key, last=last, reg=reg, m=insights.match(reg, systems, lambda n: work.norm_name(n, sfx)), qc=qc, n=len(systems))
+    return _RH
+
+
+def _rh_row(r, s, qc, now):
+    word, ok = insights.checkin_state(s, now)
+    cmp_ = insights.compare(qc, s) if s else {"both": [], "qOnly": sorted(qc), "iOnly": []}
+    adv = (s or {}).get("adv") or []
+    return {"name": r.get("normalizedName"), "label": r.get("originalName") or r.get("normalizedName"), "team": r.get("owner") or "Unknown",
+            "os": r.get("os") or "",
+            "service": r.get("service") or "Unclassified", "in": bool(s), "checkin": word, "ok": ok, "seen": (s or {}).get("seen", ""),
+            "insightsOs": (s or {}).get("os", ""), "rhsa": sum(1 for a in adv if a["id"].startswith("RHSA")),
+            "rhsaCrit": sum(1 for a in adv if a["id"].startswith("RHSA") and a["sev"] in ("Critical", "Important")),
+            "reboot": any(a["reboot"] for a in adv), "iCves": len((s or {}).get("cves") or []), "iKev": sum(1 for c in (s or {}).get("cves") or [] if c["kev"]),
+            "qCves": len(qc), "both": len(cmp_["both"]), "qOnly": len(cmp_["qOnly"]), "iOnly": len(cmp_["iOnly"])}
+
+
+@app.get("/api/q/insights")
+def q_insights(machine: str = "", team: str = "ALL", at: str = ""):
+    """v4.61 One machine (machine=) with its advisories, CVEs and the comparison with Qualys; or every RHEL machine of the
+    team (the report: registered in Insights?, checked in?, advisories, Qualys vs Insights counts)."""
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, base, upd = _q_ctx(cur, at)
+    found, reg, ex = _q_ann(D, now)
+    R = _rh_ctx(D, found, D["qmap"])
+    head = {"at": now, "configured": insights.configured(), "last": R["last"], "systems": R["n"]}
+    if machine:
+        r = next((x for x in R["reg"] if x.get("normalizedName") == machine), {"normalizedName": machine})
+        s = R["m"].get(machine)
+        qc = R["qc"].get(machine, set())
+        out = {**head, "machine": machine, "rhel": insights.is_rhel(r.get("os")) or bool(s), "row": _rh_row(r, s, qc, now),
+               "system": {k: s[k] for k in ("id", "fqdn", "name", "ips", "seen", "stale", "staleWarn", "os", "patch", "vuln") if k in s} if s else None,
+               "adv": (s or {}).get("adv") or [], "cves": (s or {}).get("cves") or [], "compare": insights.compare(qc, s) if s else None}
+    else:
+        rows = []
+        for r in R["reg"]:
+            if team != "ALL" and r.get("owner") != team:
+                continue
+            s = R["m"].get(r.get("normalizedName"))
+            if not (insights.is_rhel(r.get("os")) or s):
+                continue
+            rows.append(_rh_row(r, s, R["qc"].get(r.get("normalizedName"), set()), now))
+        matched = set(R["m"])
+        out = {**head, "team": team, "rows": rows, "unmatched": [{"fqdn": s["fqdn"], "name": s["name"], "seen": s["seen"], "os": s["os"]}
+                                                                 for s in insights.systems()[0] if not any(R["m"].get(n) is s for n in matched)][:500]}
+    return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/q/insights/fix")
+def q_insights_fix(cves: str = "", at: str = ""):
+    """v4.61 For a fix's CVEs: on each RHEL machine Insights knows, the Red Hat advisories that fix them (with severity,
+    reboot and the CVEs each covers), so the page can say dnf update --advisory=..."""
+    want = {c.upper() for c in re.split(r"[\s,]+", cves) if re.fullmatch(r"CVE-\d{4}-\d{4,}", c, re.I)}
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, base, upd = _q_ctx(cur, at)
+    found, reg, ex = _q_ann(D, now)
+    R = _rh_ctx(D, found, D["qmap"])
+    by = {}
+    for name, s in R["m"].items():
+        hits = [c for c in s.get("cves") or [] if c["id"] in want]
+        if not hits:
+            continue
+        adv = {a["id"]: a for a in s.get("adv") or []}
+        advs = {}
+        for c in hits:
+            for a in c["adv"]:
+                x = advs.setdefault(a, {"id": a, "cves": [], **{k: adv.get(a, {}).get(k) for k in ("sev", "reboot", "syn", "type")}})
+                x["cves"].append(c["id"])
+        by[name] = {"advs": sorted(advs.values(), key=lambda x: x["id"]), "cves": [c["id"] for c in hits], "noAdv": [c["id"] for c in hits if not c["adv"]],
+                    "seen": s.get("seen", "")}
+    out = {"at": now, "configured": insights.configured(), "last": R["last"], "cves": sorted(want), "by": by}
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 

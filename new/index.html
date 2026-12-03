@@ -375,7 +375,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.57.0"></script>
+<script src="app.js?v=4.58.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -597,7 +597,7 @@ const UI = {
         if (this._skipHash === h) { this._skipHash = null; return; }          // openFix / openMachine drew it already
         const m = h.match(/^(fix|machine|task)\/(.+)$/);                     // v4.52: a fix or a machine, full page (v4.57 a task)
         if (m) { this.view = m[1]; try { this.arg = decodeURIComponent(m[2]); } catch (e) { this.arg = m[2]; } this.render(); return; }
-        const v0 = h === 'home' ? 'work' : ['data', 'machines', 'model', 'work', 'cve', 'tasks'].includes(h) ? h : 'work';
+        const v0 = h === 'home' ? 'work' : ['data', 'machines', 'model', 'work', 'cve', 'tasks', 'accepted'].includes(h) ? h : 'work';
         const v = this.SETUP.includes(v0) && !this.isAdmin ? 'work' : v0;          // v4.50: Setup is for administrators
         if (v !== v0) StorageService.toast('Setup is for administrators: ask one to change the data sources, machines or priority model.');
         this.view = v; this.render();
@@ -747,6 +747,7 @@ const UI = {
         document.getElementById('steps').innerHTML = tab('work', 'Work list', 'What to fix', 'd-wrench', this._overdue ? [this._overdue, this._overdue + ' fixes overdue'] : null, this.view === 'work')
             + tab('cve', 'CVEs', 'On our machines?', 'd-target', null, this.view === 'cve')
             + tab('tasks', 'Tasks', 'Who is fixing what?', 'b-list-checks', this._myOver ? [this._myOver, this._myOver + ' of my tasks overdue'] : null, this.view === 'tasks' || this.view === 'task')
+            + tab('accepted', 'Accepted risks', 'Still the right call?', 'b-check-circle', this._raDue ? [this._raDue, this._raDue + ' expired or expiring within 30 days'] : null, this.view === 'accepted')
             + (this.isAdmin ? `<span class="arrow" aria-hidden="true" style="opacity:.35">|</span>` + tab(setupOn ? this.view : 'data', 'Setup', 'Data, machines, priorities', 'd-sliders-horizontal', setupN ? [setupN, `${badN ? badN + ' data source(s) to check, ' : ''}${gapN} machine(s) to put right`] : null, setupOn) : '');
         { const bar = document.getElementById('steps'), on = bar.querySelector('.step.on');      // on a phone, bring the current step into view
           if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = Math.max(0, on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2); }
@@ -779,7 +780,7 @@ const UI = {
         if (!this.saved) return;          // not started yet (a sync finishing during the first load)
         this.paintSteps();
         const el = document.getElementById('page'), seq = ++this.seq;
-        const V = { data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork, cve: this.vCve, fix: this.vFix, machine: this.vMachine, tasks: this.vTasks, task: this.vTask }[this.view];
+        const V = { data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork, cve: this.vCve, fix: this.vFix, machine: this.vMachine, tasks: this.vTasks, task: this.vTask, accepted: this.vAccepted }[this.view];
         try {
             if (!this.data || this.data.team !== this.team) el.innerHTML = '<p class="loading">Working it out…</p>';
             const html = await V.call(this);
@@ -806,6 +807,7 @@ const UI = {
         let rows = []; try { rows = await app.healthRows(); } catch (e) { }
         this._health = rows;
         const bad = rows.filter(r => r.warn), G = this.gaps(), adm = this.isAdmin, out = [];
+        try { this._raDue = (StorageService.peek(StorageService.KEYS.RISK_ACCEPTANCES) || []).filter(a => /Expired|Expires/.test(RiskAccept.state(a)) && (this.team === 'ALL' || a.owner === this.team || (this.data && this.data.regMap && (this.data.regMap.get(a.asset) || {}).owner === this.team))).length; } catch (e) { this._raDue = 0; }
         { const me = RemediationService.me(), mine = me ? RemediationService.list().filter(t => t.assignee === me && RemediationService.overdue(t)) : []; this._myOver = mine.length;
           if (mine.length) out.push(`<span class="st bad">✖ ${fmtNum(mine.length)} of my tasks overdue</span> <button class="linkbtn small" onclick="UI.taskOpenView('mine', 'overdue')">Show them</button>`); }
         if (bad.length) out.push(`<span class="st warn">⚠ ${fmtNum(bad.length)} data source${bad.length === 1 ? '' : 's'} to check: ${esc(bad.map(r => r.name).join(', '))}</span>${adm ? ` <button class="linkbtn" onclick="UI.go('data')">Setup › Data</button>` : ' (an administrator can see why in Setup)'}`);
@@ -917,7 +919,7 @@ const UI = {
     MLABEL: { machine: 'Machine', team: 'Team', service: 'Service', tier: 'Tier', exposure: 'Exposure', environment: 'Environment', os: 'OS', automox: 'Automox', seen: 'Last seen' },
     MORDER: { seen: ['In the last 7 days', '8–30 days ago', '31–90 days ago', 'Over 90 days ago', 'Never'] },
     mfAll() {
-        if (!this.mach.f) { let o = {}; try { o = JSON.parse(localStorage.getItem('cyberview.new.mfilter') || '{}') || {}; } catch (e) { } this.mach.f = { needs: o.needs || {}, ours: o.ours || {}, inv: o.inv || {}, work: o.work || {}, task: o.task || { status: { vals: [...RemediationService.OPEN] } } }; }
+        if (!this.mach.f) { let o = {}; try { o = JSON.parse(localStorage.getItem('cyberview.new.mfilter') || '{}') || {}; } catch (e) { } this.mach.f = { needs: o.needs || {}, ours: o.ours || {}, inv: o.inv || {}, work: o.work || {}, task: o.task || { status: { vals: [...RemediationService.OPEN] } }, acc: o.acc || {} }; }
         return this.mach.f;
     },
     mfSet(tab, key, f) {
@@ -926,8 +928,9 @@ const UI = {
         this.mach.shown = 150; this.work.shown = 40; this.mfClose(); if (tab === 'inv') this.invPaint(); else this.render();
     },
     // v4.55: the same ▾ filters for the machine investigation's findings (tab 'inv'); else a machine list
-    mfDef(tab) { if (tab === 'task') return { cols: this.TCOLS, col: (k, t) => this.tcol(k, t), label: this.TLABEL, order: this.TORDER }; if (tab === 'work') return { cols: this.WCOLS, label: this.WLABEL, order: this.WORDER }; return tab === 'inv' ? { cols: this.ICOLS, col: (k, g) => this.icol(k, g), label: this.ILABEL, order: this.IORDER } : { cols: this.MCOLS, col: (k, r, G) => this.mcol(k, r, G), label: this.MLABEL, order: this.MORDER }; },
+    mfDef(tab) { if (tab === 'acc') return { cols: this.ACOLS, col: (k, a) => this.acol(k, a), label: this.ALABEL, order: this.AORDER }; if (tab === 'task') return { cols: this.TCOLS, col: (k, t) => this.tcol(k, t), label: this.TLABEL, order: this.TORDER }; if (tab === 'work') return { cols: this.WCOLS, label: this.WLABEL, order: this.WORDER }; return tab === 'inv' ? { cols: this.ICOLS, col: (k, g) => this.icol(k, g), label: this.ILABEL, order: this.IORDER } : { cols: this.MCOLS, col: (k, r, G) => this.mcol(k, r, G), label: this.MLABEL, order: this.MORDER }; },
     mfPass(f, key, r, G, tab) {
+        if (tab === 'acc') { const v = this.acol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) : f.vals.includes(v); }
         if (tab === 'task') { const v = this.tcol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) : f.vals.includes(v); }
         if (tab === 'inv') { const v = this.icol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) || (key === 'fix' && [r.qid, ...(r.qids || []), r.cve].some(x => String(x || '').toLowerCase().includes(f.q.toLowerCase()))) : f.vals.includes(v); }
         if (f.q !== undefined) { const v = this.mcol(key, r, G).toLowerCase(), q = f.q.toLowerCase(); return v.includes(q) || (key === 'machine' && String(r.normalizedName).includes(q)) || (key === 'os' && String(r.os || '').toLowerCase().includes(q)); }
@@ -970,7 +973,7 @@ const UI = {
     // the ▾ menu of a column: tick the values to keep (counts are of the machines the other filters leave), or type text
     mfOpen(tab, key, btn) {
         this.mfClose();
-        const C = tab === 'inv' ? this._it : tab === 'work' ? this._wfac : tab === 'task' ? this._tt : this._mt; if (!C) return;
+        const C = tab === 'inv' ? this._it : tab === 'work' ? this._wfac : tab === 'task' ? this._tt : tab === 'acc' ? this._at : this._mt; if (!C) return;
         const Df = this.mfDef(tab), LB = Df.label, F = this.mfAll()[tab][key];
         let cnt;
         if (tab === 'work') cnt = new Map(Object.entries(C[key] || {}));          // counts from the whole list (the server's facets)
@@ -978,7 +981,7 @@ const UI = {
         if (F && F.vals) F.vals.forEach(v => { if (!cnt.has(v)) cnt.set(v, 0); });
         const ord = Df.order[key];
         const vals = [...cnt].sort((a, b) => ord ? ord.indexOf(a[0]) - ord.indexOf(b[0]) : (b[1] - a[1]) || a[0].localeCompare(b[0]));
-        const text = key === 'machine' || key === 'fix' || key === 'title' || key === 'ticket' || vals.length > 400;
+        const text = key === 'machine' || key === 'fix' || key === 'title' || key === 'ticket' || key === 'reason' || key === 'what' || vals.length > 400;
         const on = (v) => !F || (F.vals ? F.vals.includes(v) : true);
         const p = document.createElement('div'); p.id = 'mfpop'; p.className = 'mfpop'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Filter ' + LB[key]);
         p.innerHTML = `<div class="row between"><strong>Filter: ${esc(LB[key])}</strong><button class="linkbtn" onclick="UI.mfClose()" aria-label="Close">✕</button></div>
@@ -1200,7 +1203,7 @@ const UI = {
             <button class="btn" onclick="UI.cveList('all')" ${L.length + C.axOnly.length ? '' : 'disabled'} title="Every machine with it open (and those Automox lists), one name per line: all ${fmtNum(L.length + C.axOnly.length)}, not only those shown">${ic('b-download-simple')} Machine list</button>
             <button class="btn" onclick="UI.cveList('manual')" ${n('manual') + n('blocked') ? '' : 'disabled'} title="The machines Automox will not fix soon: by hand plus Automox blocked">${ic('b-download-simple')} Not by Automox</button>
             <button class="btn" onclick="UI.cveCsv()" ${L.length + C.axOnly.length ? '' : 'disabled'} title="Every machine, with team, tier, exposure, priority, Automox state and patch">${ic('b-download-simple')} CSV</button>
-            ${can ? `<button class="btn" onclick="UI.cveTrack()" ${L.length ? '' : 'disabled'}>${ic('b-list-checks')} Track as a task</button>` : ''}
+            ${can ? `<button class="btn" onclick="UI.cveTrack()" ${L.length ? '' : 'disabled'}>${ic('b-list-checks')} Track as a task</button><button class="btn" onclick="UI.raForm('cve')" ${L.length ? '' : 'disabled'}>⚖ Accept risk</button>` : ''}
             <button class="btn primary" onclick="UI.cveCopy()">${ic('b-chat-circle-text')} Copy summary for the cyber team</button></div><div id="track-box"></div>`;
         const qHTML = C.qinfo.length ? `<div class="card"><div class="pad"><h2 style="margin:0">Qualys checks for ${C.ids.length === 1 ? 'it' : 'them'}</h2></div><div class="scroll"><table class="tbl"><tbody>${C.qinfo.map(q => `<tr class="click" data-k="${esc(q.qid)}" onclick="UI.openFix(this.dataset.k)" title="How to fix it"><td class="mono small t2" style="width:1%">${esc(q.qid)}</td><td>${esc(q.title)}${q.exploited ? ` <span class="st bad">${ic('b-flag')} exploited</span>` : ''}</td><td class="small t2">${q.patchable ? 'patch exists' : 'no patch (configuration or end of life)'}</td><td class="mono small" style="text-align:right">${fmtNum(q.open)} open</td></tr>`).join('')}</tbody></table></div></div>` : '';
         const shown = f === 'all' ? L : L.filter(x => x.state.b === f);
@@ -1616,6 +1619,149 @@ const UI = {
         return m;
     },
     tasksFor(g, tasks = this.tasksByQid()) { return [...new Map(g.qids.flatMap(q => tasks.get(q) || []).map(t => [t.id, t])).values()]; },
+    // ---------- v4.58 Risk acceptance on the new site. ⚖ Accept risk on a fix, a CVE or a machine opens one form (a tick list
+    // of the machines, as Track this fix); the Accepted risks page lists them all with tiles and a ▾ on every column, and
+    // ticked ones can be extended, given a review date, approved or revoked. The saving rules are app.js RiskAccept (shared
+    // with the classic site).
+    raIso(months) { const d = new Date(); d.setUTCMonth(d.getUTCMonth() + months); return d.toISOString().slice(0, 10); },
+    raForm(kind) {
+        const box = document.getElementById(kind === 'machine' ? 'ra-box' : 'track-box'); if (!box) return;
+        if (box.dataset.ra === '1' && box.innerHTML) { box.innerHTML = ''; box.dataset.ra = ''; return; }
+        let T;
+        if (kind === 'fix') { const c = this._fixCtx; if (!c) return; const names = [...new Set(c.rows.map(r => r.x.d.asset))].filter(n => !StorageService.isRetired(n));
+            T = { kind, names, qids: (c.g.qids || [c.g.qid]).map(String), label: `this fix (${c.g.family ? fmtNum(c.g.qids.length) + ' QIDs' : 'QID ' + c.g.qid})`, n: (nm) => c.rows.filter(r => r.x.d.asset === nm).length }; }
+        else if (kind === 'cve') { const C = this.cve.C; if (!C) return;
+            T = { kind, names: C.list.map(x => x.name).filter(n => !StorageService.isRetired(n)), qids: C.qids.map(String), label: `${C.ids.join(', ')} (QIDs ${C.qids.slice(0, 6).join(', ')}${C.qids.length > 6 ? '…' : ''})`, n: () => 0 }; }
+        else { const V = this._inv; if (!V) return;
+            T = { kind, names: [V.name], groups: V.groups, label: V.r.originalName || V.name, n: () => 0 }; }
+        this._ra = T;
+        const reg = new Map(StorageService.peek(StorageService.KEYS.ASSET_REGISTER).map(r => [r.normalizedName, r]));
+        const one = T.names.length === 1;
+        box.dataset.ra = '1';
+        box.innerHTML = `<div class="note mt" role="region" aria-label="Accept risk"><h3>⚖ Accept risk on ${esc(T.label)}</h3>
+            ${kind === 'machine' ? `<div class="row" style="gap:16px"><label class="small"><input type="radio" name="ra-sc" value="finding" checked onchange="UI.raPreview()"> Chosen fixes on this machine</label><label class="small"><input type="radio" name="ra-sc" value="asset" onchange="UI.raPreview()"> The whole machine (new findings too)</label></div>
+                <div class="mlist" id="ra-fixes">${T.groups.map((g, i) => `<label><input type="checkbox" class="ra-f" data-i="${i}" onchange="UI.raPreview()"> ${this.pBadge(g.p)} ${esc(plain(g.title))} <span class="tiny muted">${g.family ? fmtNum((g.qids || []).length) + ' QIDs' : 'QID ' + esc(g.qid)}</span></label>`).join('') || '<p class="small muted">Nothing open.</p>'}</div>`
+            : `<div class="row between mt"><span class="flabel">Machines (${fmtNum(T.names.length)})</span><span class="small"><button class="linkbtn" onclick="document.querySelectorAll('.ra-m').forEach(c => c.checked = true); UI.raPreview()">all</button> · <button class="linkbtn" onclick="document.querySelectorAll('.ra-m').forEach(c => c.checked = false); UI.raPreview()">none</button></span></div>
+                <div class="mlist">${T.names.map((n, i) => `<label><input type="checkbox" class="ra-m" data-i="${i}" ${one ? 'checked' : ''} onchange="UI.raPreview()"> ${esc((reg.get(n) || {}).originalName || n)} <span class="tiny muted">${esc((reg.get(n) || {}).owner || 'Unknown')}</span></label>`).join('')}</div>`}
+            <div class="form-grid mt">
+                <div><label for="ra-status">Status</label><select id="ra-status" class="in" onchange="UI.raPreview()"><option value="Risk Accepted">Risk Accepted (hides the findings now)</option><option value="Open">Requested (not approved yet: nothing hidden)</option></select></div>
+                <div><label for="ra-approver">Approved by</label><input id="ra-approver" class="in" maxlength="120"></div>
+                <div><label for="ra-acc">Accepted</label><input id="ra-acc" class="in" type="date" value="${new Date().toISOString().slice(0, 10)}"></div>
+                <div><label for="ra-rev">Review</label><input id="ra-rev" class="in" type="date" value="${this.raIso(6)}"></div>
+                <div><label for="ra-exp">Expires</label><input id="ra-exp" class="in" type="date" value="${this.raIso(12)}" onchange="UI.raPreview()"></div>
+            </div>
+            <label class="flabel mt" for="ra-reason">Why we accept it</label><textarea id="ra-reason" class="in" maxlength="2000" placeholder="For example: vendor appliance, no fix available; isolated network"></textarea>
+            <label class="flabel mt" for="ra-control">Compensating control (optional)</label><input id="ra-control" class="in" style="width:100%" maxlength="500" placeholder="For example: firewall rule allows only the management VLAN">
+            <p class="small mt" id="ra-preview" role="status"></p>
+            <div class="row"><button class="btn primary" onclick="UI.raSave(this)">⚖ Save the acceptance</button><button class="btn" onclick="const b = document.getElementById('${kind === 'machine' ? 'ra-box' : 'track-box'}'); b.innerHTML = ''; b.dataset.ra = ''">Cancel</button><span id="ra-err" class="small"></span></div></div>`;
+        this.raPreview();
+    },
+    raPicked() {
+        const T = this._ra; if (!T) return null;
+        if (T.kind === 'machine') { const sc = (document.querySelector('input[name="ra-sc"]:checked') || {}).value || 'finding'; const gs = [...document.querySelectorAll('.ra-f')].filter(c => c.checked).map(c => T.groups[+c.dataset.i]);
+            document.getElementById('ra-fixes').hidden = sc === 'asset';
+            return { scope: sc, assets: T.names, qids: sc === 'asset' ? [] : [...new Set(gs.flatMap(g => g.qids || [g.qid]).map(String))], fixes: gs.length }; }
+        return { scope: 'finding', assets: [...document.querySelectorAll('.ra-m')].filter(c => c.checked).map(c => T.names[+c.dataset.i]), qids: T.qids };
+    },
+    raPreview() {
+        const el = document.getElementById('ra-preview'), P = this.raPicked(); if (!el || !P) return;
+        const st = document.getElementById('ra-status').value, exp = document.getElementById('ra-exp').value, until = exp ? ' until ' + EolDates.fmt(exp) : ' with no end date';
+        const what = P.scope === 'asset' ? `everything on ${esc(this._ra.label)}, new findings too,` : P.qids.length ? `${fmtNum(P.qids.length)} QID${P.qids.length === 1 ? '' : 's'} on ${fmtNum(P.assets.length)} machine${P.assets.length === 1 ? '' : 's'}` : '';
+        el.innerHTML = !what || !P.assets.length ? '<span class="t2">Tick what to accept.</span>' : st === 'Open' ? `<strong>Requests</strong> acceptance of ${what}: nothing is hidden until someone approves it.` : `<strong>Hides</strong> ${what} from the Work list${until}. After that they count again.`;
+    },
+    async raSave(btn) {
+        const $ = (i) => document.getElementById(i), P = this.raPicked(), err = (t) => { $('ra-err').innerHTML = t ? `<span class="st bad">✖ ${esc(t)}</span>` : ''; };
+        if (!P.assets.length) return err('Tick at least one machine.');
+        if (P.scope === 'finding' && !P.qids.length) return err('Tick at least one fix, or choose the whole machine.');
+        const reason = $('ra-reason').value.trim(); if (!reason) return err('Say why the risk is accepted.');
+        if ($('ra-exp').value && $('ra-exp').value < new Date().toISOString().slice(0, 10)) return err('The expiry date has passed.');
+        btn.disabled = true;
+        try {
+            const r = RiskAccept.apply({ ...P, status: $('ra-status').value, reason, control: $('ra-control').value.trim(), approver: $('ra-approver').value.trim(), accDate: $('ra-acc').value, revDate: $('ra-rev').value, expDate: $('ra-exp').value });
+            app.invalidateVulnData && app.invalidateVulnData();
+            StorageService.toast(`Risk acceptance saved: ${fmtNum(r.made)} new${r.replaced ? ', ' + fmtNum(r.replaced) + ' replaced' : ''}`);
+            this.refresh();
+        } catch (e) { err(e.message); btn.disabled = false; }
+    },
+    raRevoke(ids) {
+        if (!ids.length || !confirm(`Revoke ${ids.length === 1 ? 'this risk acceptance' : ids.length + ' risk acceptances'}? Its findings count on the Work list again.`)) return;
+        const n = RiskAccept.revoke(ids); app.invalidateVulnData && app.invalidateVulnData();
+        this.acc.sel.clear(); StorageService.toast(`${fmtNum(n)} revoked`); this.refresh();
+    },
+    // the Accepted risks page
+    acc: { sel: new Set(), shown: 150 },
+    ACOLS: ['machine', 'team', 'what', 'state', 'reason', 'approver', 'review', 'expires', 'proposer'],
+    ALABEL: { machine: 'Machine', team: 'Team', what: 'What', state: 'State', reason: 'Why', approver: 'Approved by', review: 'Review', expires: 'Expires', proposer: 'Requested by' },
+    AORDER: { state: ['In force', '◐ Review due', '⚠ Expires within 30 days', '✖ Expired', 'Requested (not approved)'], review: ['Overdue', 'Within 30 days', 'Later', 'No date'], expires: ['Passed', 'Within 30 days', 'Within 90 days', 'Later', 'No date'] },
+    acol(k, a) {
+        const R = this._araReg || new Map(), r = R.get(a.asset) || {}, days = (d) => d ? (Date.parse(d + 'T23:59:59Z') - Date.now()) / 864e5 : null;
+        switch (k) {
+            case 'machine': return r.originalName || a.asset || '';
+            case 'team': return r.owner || a.owner || 'Unknown';
+            case 'what': return (a.scope || 'asset') === 'finding' ? 'QIDs ' + (a.qids || []).join(', ') : 'The whole machine';
+            case 'state': return RiskAccept.state(a);
+            case 'reason': return a.reason || '';
+            case 'approver': return a.approver || '–';
+            case 'review': { const d = days(a.revDate); return d === null ? 'No date' : d < 0 ? 'Overdue' : d <= 30 ? 'Within 30 days' : 'Later'; }
+            case 'expires': { const d = days(a.expDate); return d === null ? 'No date' : d < 0 ? 'Passed' : d <= 30 ? 'Within 30 days' : d <= 90 ? 'Within 90 days' : 'Later'; }
+            case 'proposer': return a.proposer || '–';
+        }
+        return '';
+    },
+    ATILES: { force: ['In force', '◐ Review due', '⚠ Expires within 30 days'], expiring: ['⚠ Expires within 30 days'], expired: ['✖ Expired'], review: ['◐ Review due'], requested: ['Requested (not approved)'] },
+    accTileOn(k) { const f = this.mfAll().acc, T = this.ATILES[k]; return Object.keys(f).length === 1 && f.state && f.state.vals && f.state.vals.length === T.length && T.every(v => f.state.vals.includes(v)); },
+    accTile(k) { const A = this.mfAll(); A.acc = this.accTileOn(k) ? {} : { state: { vals: this.ATILES[k] } }; try { localStorage.setItem('cyberview.new.mfilter', JSON.stringify(A)); } catch (e) { } this.acc.shown = 150; this.render(); },
+    accAll() {
+        const reg = StorageService.peek(StorageService.KEYS.ASSET_REGISTER); this._araReg = new Map(reg.map(r => [r.normalizedName, r]));
+        const all = StorageService.peek(StorageService.KEYS.RISK_ACCEPTANCES) || [];
+        return this.team === 'ALL' ? all : all.filter(a => (this._araReg.get(a.asset) || {}).owner === this.team || (!this._araReg.get(a.asset) && a.owner === this.team));
+    },
+    async vAccepted() {
+        const A = this.acc, base = this.accAll(), F = this.mfAll().acc, can = this.canEdit;
+        this._at = { pre: base, G: null };
+        const ord = this.AORDER.state, list = this.mfApply(base, 'acc', null).sort((a, b) => ord.indexOf(RiskAccept.state(b)) - ord.indexOf(RiskAccept.state(a)) || String(a.expDate || '9').localeCompare(String(b.expDate || '9')) || String(a.asset).localeCompare(String(b.asset)));
+        this._alist = list; [...A.sel].forEach(id => { if (!list.some(a => a.id === id)) A.sel.delete(id); });
+        const cnt = (k) => base.filter(a => this.ATILES[k].includes(RiskAccept.state(a))).length;
+        const tile = (k, l, sub) => { const on = this.accTileOn(k); return `<button class="card pad pcard${on ? ' on' : ''}" aria-pressed="${on}" onclick="UI.accTile('${k}')"><div class="row between"><strong>${l}</strong><span class="mono" style="font-size:20px;font-weight:800">${fmtNum(cnt(k))}</span></div><div class="tiny muted" style="margin-top:4px">${sub}${on ? ' · <strong>✓ shown</strong>' : ''}</div></button>`; };
+        const th = (k) => `<th class="nowrap">${this.ALABEL[k]} <button class="fbtn ${F[k] ? 'on' : ''}" onclick="event.stopPropagation(); UI.mfOpen('acc', '${k}', this)" aria-label="Filter ${this.ALABEL[k]}">▾${F[k] ? ' filtered' : ''}</button></th>`;
+        const chips = Object.entries(F).map(([k, f]) => `<button class="chip" onclick="UI.mfSet('acc', '${k}', null)" title="Remove this filter">${esc(this.ALABEL[k] || k)}: ${esc(f.q !== undefined ? '“' + f.q + '”' : f.vals.length <= 2 ? f.vals.join(', ') : f.vals.slice(0, 2).join(', ') + ' +' + (f.vals.length - 2))} ✕</button>`).join('');
+        const shown = list.slice(0, A.shown), dd = (v) => v ? esc(EolDates.fmt(v)) : '<span class="muted">–</span>';
+        const row = (a) => { const st = RiskAccept.state(a), bad = /Expired/.test(st), warn = /Expires|Review/.test(st);
+            return `<tr class="click" data-n="${esc(a.asset)}" onclick="UI.inv.tab='fixed'; UI.openMachine(this.dataset.n)">${can ? `<td onclick="event.stopPropagation()" style="width:1%"><input type="checkbox" aria-label="Tick ${esc(a.asset)}" ${A.sel.has(a.id) ? 'checked' : ''} onchange="UI.accTick('${esc(a.id)}', this.checked)"></td>` : ''}
+                <td><span class="machine">${esc(this.acol('machine', a))}</span>${this.pen(a.asset)}</td><td class="small">${esc(this.acol('team', a))}</td><td class="small">${esc(this.acol('what', a)).slice(0, 80)}</td>
+                <td class="small nowrap"><span class="st ${bad ? 'bad' : warn ? 'warn' : st === 'In force' ? 'ok' : 'info'}">${esc(st === 'In force' ? '✓ In force' : st === 'Requested (not approved)' ? '○ Requested (not approved)' : st)}</span></td>
+                <td class="small">${esc(a.reason || '')}${a.control ? `<div class="tiny t2">Control: ${esc(a.control)}</div>` : ''}</td><td class="small">${esc(a.approver || '–')}<div class="tiny muted">${dd(a.accDate)}</div></td>
+                <td class="small nowrap">${dd(a.revDate)}</td><td class="small nowrap">${dd(a.expDate)}</td><td class="small">${esc(a.proposer || '–')}</td></tr>`; };
+        const bulk = can && A.sel.size ? `<div class="note mb row" style="gap:8px;flex-wrap:wrap" role="region" aria-label="Change the ticked acceptances"><strong>${fmtNum(A.sel.size)} ticked:</strong>
+            <label class="small">Expires <input id="ab-exp" class="in" type="date"></label><label class="small">Review <input id="ab-rev" class="in" type="date"></label><button class="btn sm primary" onclick="UI.accBulk()">Change dates</button>
+            <span class="row" style="gap:4px"><input id="ab-appr" class="in" placeholder="Approved by" maxlength="120"><button class="btn sm" onclick="UI.accBulk(true)">Approve the requested ones</button></span>
+            <button class="btn sm" onclick="UI.raRevoke([...UI.acc.sel])">Revoke</button><button class="btn sm" onclick="UI.acc.sel.clear(); UI.render()">Untick all</button></div>` : can && list.length ? '<p class="tiny muted mb">Tick acceptances to extend them, set a review date, approve requested ones or revoke them.</p>' : '';
+        return this.head(0, 'Accepted risks', 'Still the right call?', `Findings we decided not to fix for now, machine by machine: <strong>Risk Accepted</strong> hides them from the Work list until they expire, then they count again. Accept one with <strong>⚖ Accept risk</strong> on a fix, a CVE or a machine. Follows the team picker (${esc(this.team === 'ALL' ? 'all teams' : this.team)}).`,
+                `<button class="btn" onclick="UI.accCsv()" ${list.length ? '' : 'disabled'} title="Every acceptance that matches the filters">${ic('b-download-simple')} CSV</button>`)
+            + `<div class="grid g5 mb" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">${tile('force', '✓ In force', 'hiding findings now')}${tile('expiring', '⚠ Expiring', 'within 30 days: renew or let them count')}${tile('expired', '✖ Expired', 'their findings count again')}${tile('review', '◐ Review due', 'past the review date')}${tile('requested', 'Requested', 'not approved yet')}</div>
+            ${bulk}
+            <div class="card"><div class="pad row between"><h2 style="margin:0">⚖ ${fmtNum(list.length)} of ${fmtNum(base.length)} acceptance${base.length === 1 ? '' : 's'}</h2></div>
+            ${chips ? `<div class="fchips">${chips}<button class="linkbtn small" onclick="UI.mfClear('acc')">Clear all filters</button></div>` : ''}
+            <div class="scroll"><table class="tbl"><thead><tr>${can ? `<th style="width:1%"><input type="checkbox" aria-label="Tick every acceptance in the list" ${list.length && list.every(a => A.sel.has(a.id)) ? 'checked' : ''} onchange="UI.accTickAll(this.checked)"></th>` : ''}${this.ACOLS.map(th).join('')}</tr></thead>
+            <tbody>${shown.map(row).join('') || `<tr><td colspan="10" class="empty">${base.length ? 'No acceptance matches these filters.' : 'No risk acceptances.'}</td></tr>`}</tbody></table></div>
+            ${list.length > shown.length ? `<div class="pad row between"><span class="small muted">Showing ${fmtNum(shown.length)} of ${fmtNum(list.length)}</span><span class="row"><button class="btn" onclick="UI.acc.shown += 150; UI.render()">Show 150 more</button><button class="btn" onclick="UI.acc.shown = 1e9; UI.render()">Show all</button></span></div>` : ''}</div>`;
+    },
+    accTick(id, on) { if (on) this.acc.sel.add(id); else this.acc.sel.delete(id); this.render(); },
+    accTickAll(on) { (this._alist || []).forEach(a => on ? this.acc.sel.add(a.id) : this.acc.sel.delete(a.id)); this.render(); },
+    accBulk(approve = false) {
+        const $ = (i) => document.getElementById(i), ids = [...this.acc.sel];
+        const ch = approve ? { approve: true, approver: $('ab-appr').value.trim() } : { expDate: $('ab-exp').value, revDate: $('ab-rev').value };
+        if (!approve && !ch.expDate && !ch.revDate) { StorageService.toast('Pick a new expiry or review date first.'); return; }
+        if (approve && !ids.some(id => (RiskAccept.list().find(a => a.id === id) || {}).status === 'Open')) { StorageService.toast('None of the ticked ones is a request.'); return; }
+        const n = RiskAccept.change(ids, ch); app.invalidateVulnData && app.invalidateVulnData();
+        this.acc.sel.clear(); StorageService.toast(`${fmtNum(n)} changed`); this.refresh();
+    },
+    accCsv() {
+        const rows = [['Machine', 'Name', 'Team', 'What', 'QIDs', 'Status', 'State', 'Why', 'Control', 'Approved by', 'Accepted', 'Review', 'Expires', 'Requested by', 'Id']];
+        (this._alist || []).forEach(a => rows.push([a.asset, this.acol('machine', a), this.acol('team', a), (a.scope || 'asset') === 'finding' ? 'findings' : 'whole machine', (a.qids || []).join(' '), a.status || '', RiskAccept.state(a), a.reason || '', a.control || '', a.approver || '', a.accDate || '', a.revDate || '', a.expDate || '', a.proposer || '', a.id || '']));
+        this.download(`cyberview-accepted-risks-${new Date().toISOString().slice(0, 10)}.csv`, this.csvText(rows), 'text/csv');
+        StorageService.toast(`Exported ${fmtNum(rows.length - 1)} acceptances`);
+    },
     // ---------- v4.57 Tasks: who is fixing what (the classic Remediation page). Mine / My team's / All; the tiles and a ▾ on
     // every column filter the list; tick tasks to change status, assignee or due date together; a task opens as a full page.
     task: { view: 'mine', sel: new Set(), shown: 100 },
@@ -2064,7 +2210,7 @@ const UI = {
                 <div class="who">${who}<span>${ic('b-clock')} ${this.dueTxt(g.due)}</span></div>
                 ${kev ? `<p class="small" style="margin:10px 0 0"><span class="chip hot">⚑ CISA KEV</span> <strong>CISA's required action:</strong> ${esc(kev.action || '')}${kev.ransomware === 'Known' ? ' · <strong>used by ransomware</strong>' : ''}</p>` : ''}
                 <div class="row mt">${can ? `<button class="btn primary" onclick="UI.trackForm()">${ic('b-list-checks')} Track this fix</button>` : ''}<button class="btn" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn" onclick="UI.fixCsv()">${ic('b-download-simple')} CSV</button>
-                    <a class="btn" href="${CLASSIC}?open=qid:${encodeURIComponent(rep.qid)}${Demo.ON ? '&demo' : ''}" target="_blank" rel="noopener" title="Risk acceptance (with approver, reason and expiry) is on the classic fix page">Accept risk on the classic site ${ic('b-arrow-square-out')}</a></div>
+                    ${can ? `<button class="btn" onclick="UI.raForm('fix')" title="Hide this fix on chosen machines until a date, with the reason and who approved it">⚖ Accept risk</button>` : ''}</div>
                 ${tk.length ? `<p class="small" style="margin:10px 0 0">${ic('b-list-checks')} Already tracked: ${tk.map(t => `<strong>${esc(t.id)}</strong> ${esc(t.title)} · ${esc(t.status)}${t.assignee ? ' · ' + esc(t.assignee) : ''}${t.due ? ' · due ' + esc(t.due) : ''}`).join('<br>')}</p>` : ''}
                 <div id="track-box"></div></div>
             <div class="row mb" role="tablist" aria-label="Fix">${tabs.map(([id, l]) => `<button class="btn ${T === id ? 'primary' : ''}" role="tab" data-ftab="${id}" aria-selected="${T === id}" onclick="UI.fixTabGo('${id}')">${l}</button>`).join('')}</div>`
@@ -2207,7 +2353,7 @@ const UI = {
         let D, nFind, groups, fixed = [], fixedNote = '', acc, hist = [], dev = null, pend = [];
         if (lean) {
             D = { lean: true, plan: lean.automox || null }; groups = lean.rows.map(o => this.srvRow(o)); nFind = lean.findings;
-            fixed = lean.fixed || []; acc = lean.acceptances || []; hist = lean.history || [];
+            fixed = lean.fixed || []; acc = (StorageService.peek(StorageService.KEYS.RISK_ACCEPTANCES) || []).filter(x => x.asset === name); hist = lean.history || [];
             if (lean.device && !lean.device.none) { dev = lean.device; pend = lean.device.all || []; }
         } else {
             const srv = await this.serverFindings({ team: 'ALL', asset: name, official: 0 });
@@ -2266,9 +2412,9 @@ const UI = {
                 ${fixedNote ? `<p class="pad small t2">${esc(fixedNote)}</p>` : ''}
                 ${tbl(['No longer found after', 'Fix', 'Severity', 'First found', 'CVEs'], fixed.slice(0, 500).map(f => `<tr><td class="nowrap small">${dd(f.last)}</td><td><div class="small">${esc(plain(f.title) || 'QID ' + f.qid)}</div><div class="tiny muted">QID ${esc(f.qid)}${f.port ? ' · port ' + esc(f.port) : ''}</div></td><td class="mono">${esc(String(f.sev ?? '–'))}</td><td class="small nowrap">${dd(f.first)}</td><td class="tiny">${esc((f.cves || []).join(', '))}</td></tr>`), `Nothing fixed ${I.days ? 'in the last ' + I.days + ' days' : 'on record'}.`)}
                 ${fixed.length > 500 ? `<p class="pad tiny muted">The newest 500 of ${fmtNum(fixed.length)}: the CSV has them all.</p>` : ''}</div>
-                <div class="card"><div class="pad"><h2 style="margin:0">⚖ Risk acceptances (${fmtNum(acc.length)})</h2><p class="tiny muted" style="margin:4px 0 0">Accepting a risk is still on the classic site (Open on the classic site, below).</p></div>
-                ${tbl(['Status', 'What', 'Why', 'Approved by', 'Review', 'Expires'], acc.map(a => { const ex = a.expDate ? (Date.parse(a.expDate) - Date.now()) / 864e5 : null;
-                    return `<tr><td><strong>${esc(a.status || '')}</strong><div class="tiny muted">${esc(a.id || '')}</div></td><td class="small">${a.scope === 'finding' ? 'QIDs ' + esc((a.qids || []).join(', ')) : 'The whole machine'}</td><td class="small">${esc(a.reason || '')}${a.control ? `<div class="tiny t2">Control: ${esc(a.control)}</div>` : ''}</td><td class="small">${esc(a.approver || '–')}<div class="tiny muted">${dd(a.accDate)}</div></td><td class="small nowrap">${dd(a.revDate)}</td><td class="small nowrap">${dd(a.expDate)}${ex !== null && ex < 0 ? '<div class="tiny"><strong>✖ expired</strong></div>' : ex !== null && ex < 30 ? `<div class="tiny"><strong>⚠ in ${Math.ceil(ex)} d</strong></div>` : ''}</td></tr>`; }), 'No risk acceptances on this machine.')}</div>`)
+                <div class="card"><div class="pad row between"><div><h2 style="margin:0">⚖ Risk acceptances (${fmtNum(acc.length)})</h2><p class="tiny muted" style="margin:4px 0 0">Risk Accepted hides the findings from the Work list until it expires. All of them: the Accepted risks page.</p></div>${this.canEdit ? `<button class="btn sm no-print" onclick="UI.raForm('machine')">⚖ Accept risk</button>` : ''}</div><div id="ra-box" class="pad no-print" style="padding-top:0"></div>
+                ${tbl(['Status', 'What', 'Why', 'Approved by', 'Review', 'Expires', ''], acc.map(a => { const ex = a.expDate ? (Date.parse(a.expDate) - Date.now()) / 864e5 : null;
+                    return `<tr><td><strong>${esc(a.status || '')}</strong><div class="tiny muted">${esc(RiskAccept.state(a))}</div></td><td class="small">${a.scope === 'finding' ? 'QIDs ' + esc((a.qids || []).join(', ')) : 'The whole machine'}</td><td class="small">${esc(a.reason || '')}${a.control ? `<div class="tiny t2">Control: ${esc(a.control)}</div>` : ''}</td><td class="small">${esc(a.approver || '–')}<div class="tiny muted">${dd(a.accDate)}</div></td><td class="small nowrap">${dd(a.revDate)}</td><td class="small nowrap">${dd(a.expDate)}${ex !== null && ex < 0 ? '<div class="tiny"><strong>✖ expired</strong></div>' : ex !== null && ex < 30 ? `<div class="tiny"><strong>⚠ in ${Math.ceil(ex)} d</strong></div>` : ''}</td><td class="no-print">${this.canEdit ? `<button class="btn sm" onclick="UI.raRevoke(['${esc(a.id)}'])">Revoke</button>` : ''}</td></tr>`; }), 'No risk acceptances on this machine.')}</div>`)
             + panel('ax', 'Automox', `<div class="card pad"><h2>${ic('d-cpu')} Automox</h2>${dev ? `<div class="kv"><div><span>Agent last check-in</span><b>${esc(this.ago(StatusEngine.time(dev.lastSeen)))}</b></div><div><span>Patches waiting</span><b>${fmtNum(dev.pending || pend.length)}</b></div><div><span>Reboot needed</span><b>${dev.needsReboot ? '⚠ yes' : 'no'}</b></div><div><span>Policy</span><b>${dev.compliant === false ? '⚠ not compliant' : dev.compliant ? '✓ compliant' : '–'}</b></div></div>`
                     : `<p class="small t2" style="margin:0">${r.patchNA ? 'Cannot take an Automox agent (appliance or network device).' : Demo.api() ? 'No Automox agent matched to this machine.' : 'Automox needs the CyberView server.'}</p>`}</div>
                 ${pend.length ? `<div class="card"><div class="pad row between"><h2 style="margin:0">Patches waiting (${fmtNum(pend.length)})</h2><button class="btn sm no-print" onclick="UI.invCsv('ax')">${ic('b-download-simple')} CSV</button></div>${tbl(['Patch', 'Version', 'Severity', 'CVEs', 'Notes'], pend.map(x => `<tr><td class="small">${esc(x.n || '')}</td><td class="small mono">${esc(x.v || '')}</td><td class="small">${esc(x.sev || '–')}</td><td class="mono small">${fmtNum(typeof x.cves === 'number' ? x.cves : (x.cves || []).length)}${x.kev ? ' <span class="chip hot">⚑ KEV</span>' : ''}</td><td class="tiny t2">${raw(x).replace(/^ · /, '') || '–'}</td></tr>`), '')}</div>` : ''}
@@ -2279,7 +2425,7 @@ const UI = {
                 ${AssetNotes.canWrite() ? `<div class="no-print"><textarea id="note-text" class="in mt" placeholder="Add a comment for the team (for example: reboots only on Sundays)"></textarea><div class="row" style="margin-top:6px"><button class="btn sm primary" onclick="UI.addNote(${esc(JSON.stringify(name))}, this)">Add comment</button></div></div>` : ''}</div>`)
             + panel('hist', 'History', `<div class="card"><div class="pad"><h2 style="margin:0">${ic('b-clock')} Who changed what (${fmtNum(hist.length)})</h2><p class="tiny muted" style="margin:4px 0 0">Edits to this machine and its risk acceptances, newest first${StorageService.mode === 'server' ? '' : ' (needs the CyberView server)'}. Big imports are logged as one line on the classic History page.</p></div>
                 ${tbl(['When', 'Who', 'What', 'Changes'], hist.map(h => `<tr><td class="small nowrap">${esc(String(h.at).slice(0, 16).replace('T', ' '))}</td><td class="small">${esc(h.user || '')}</td><td class="small">${esc(h.collection === 'gov_risk_acceptances' ? 'Risk acceptance ' : h.collection === 'gov_asset_register' ? 'Machine ' : (h.collection || '') + ' ')}${esc(h.action || '')}</td><td class="small">${chg(h.changes)}</td></tr>`), 'No changes recorded.')}</div>`)
-            + `<div class="row mt no-print"><a class="btn" href="${CLASSIC}?open=asset:${encodeURIComponent(name)}${Demo.ON ? '&demo' : ''}" target="_blank" rel="noopener">Open on the classic site (risk acceptance) ${ic('b-arrow-square-out')}</a></div>`;
+            + `<div class="row mt no-print"><a class="btn" href="${CLASSIC}?open=asset:${encodeURIComponent(name)}${Demo.ON ? '&demo' : ''}" target="_blank" rel="noopener">Open on the classic site ${ic('b-arrow-square-out')}</a></div>`;
     },
     // "Look up a machine": part of a name or IP, pick one, and its investigation opens (retired machines too)
     findBox() {

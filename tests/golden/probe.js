@@ -165,6 +165,41 @@
           if (/Known exploited only|Overdue only/.test(document.getElementById('page').innerText)) bad.push('old filter bar still there');
           out.workFilters = bad.length ? bad.join('; ') : `ok (${combos.length} filter sets, ${all.rows.length} fixes)`;
         }
+        // v4.58 risk acceptance on the new site: accept one fix on one machine, the server's Work list drops exactly its findings,
+        // the Accepted risks page lists it in force; revoke and the numbers come back; a whole-machine one sets riskStatus and back
+        { const bad = [], sleep = (ms) => new Promise(r => setTimeout(r, ms));
+          const settle = async () => { for (let i = 0; i < 90; i++) { const j = await fetch('api/q/work?shown=0').then(r => r.json()).catch(() => ({})); if (j && j.updating === false) return j; await sleep(1000); } return {}; };
+          const w0 = await settle(), g = (await UI.qWork({ shown: 50 })).rows.find(x => !x.family && x.machines.size >= 1);
+          if (!g) bad.push('no fix to accept');
+          else {
+            const f = await fetch('api/q/fix?' + new URLSearchParams({ key: g.key, team: 'ALL', model: UI.modelQ() })).then(r => r.json());
+            const items = f.findings || [], m = items.length ? items[0].asset : null, n = items.length ? items[0].n : 0;
+            if (!m) bad.push('fix answer had no machines: ' + Object.keys(f).join(','));
+            else {
+              const ra0 = RiskAccept.list().length;
+              RiskAccept.apply({ assets: [m], scope: 'finding', qids: [g.qid], status: 'Risk Accepted', reason: 'golden', approver: 'probe', accDate: '2026-11-27', revDate: '2027-05-27', expDate: '2027-11-27' });
+              await sleep(1500); UI._wc = null; const w1 = await settle();
+              if (w0.findings - w1.findings !== n) bad.push(`accept: findings ${w0.findings} -> ${w1.findings}, expected -${n}`);
+              UI.team = 'ALL'; UI.view = 'accepted'; try { const A = UI.mfAll(); A.acc = {}; } catch (e) { } await UI.render();
+              if (![...document.querySelectorAll('#page tbody tr.click')].some(tr => /golden/.test(tr.innerText) && /In force/.test(tr.innerText))) bad.push('not listed in force');
+              if (document.querySelectorAll('#page th .fbtn').length !== 9) bad.push('▾ count');
+              RiskAccept.apply({ assets: [m], scope: 'finding', qids: [g.qid], status: 'Risk Accepted', reason: 'golden again', approver: 'probe', accDate: '2026-11-27', revDate: '2027-05-27', expDate: '2027-11-27' });
+              if (RiskAccept.list().length !== ra0 + 1) bad.push('accepting again made a duplicate');
+              RiskAccept.revoke(RiskAccept.list().filter(a => /^golden/.test(a.reason)).map(a => a.id));
+              await sleep(1500); UI._wc = null; const w2 = await settle();
+              if (w2.findings !== w0.findings) bad.push(`revoke: findings ${w2.findings}, expected ${w0.findings}`);
+              RiskAccept.apply({ assets: [m], scope: 'asset', status: 'Risk Accepted', reason: 'golden whole', approver: 'probe', accDate: '2026-11-27', revDate: '2027-05-27', expDate: '2027-11-27' });
+              const rs1 = (StorageService.peek(StorageService.KEYS.ASSET_REGISTER).find(r => r.normalizedName === m) || {}).riskStatus;
+              RiskAccept.revoke(RiskAccept.list().filter(a => a.reason === 'golden whole').map(a => a.id));
+              const rs2 = (StorageService.peek(StorageService.KEYS.ASSET_REGISTER).find(r => r.normalizedName === m) || {}).riskStatus;
+              if (rs1 !== 'Risk Accepted' || rs2 !== 'Open') bad.push(`whole machine riskStatus ${rs1} -> ${rs2}`);
+              if (RiskAccept.list().length !== ra0) bad.push('left records behind');
+              await sleep(1500); UI._wc = null; await settle();
+            }
+          }
+          UI.go('work'); await sleep(300);
+          out.riskAccept = bad.length ? bad.join('; ') : 'ok';
+        }
         // v4.57 Tasks: the classic Remediation page's counts (open, overdue, due in 14 days, awaiting scan, verified this month),
         // the views, the ▾ filters, the CSV and a task page
         { const bad = [], L = RemediationService.list(), O = L.filter(t => RemediationService.isOpen(t)), month = new Date().toISOString().slice(0, 7);

@@ -1,7 +1,7 @@
         // CyberView engine and classic pages (v4.39.0): moved out of index.html unchanged so the new-look site (new/index.html)
         // can use the very same data, rules and editing code. index.html loads this file, then starts the classic app.
         // The release, shown by both sites (classic sidebar, new-look header). Bump it with server/app.py VERSION and the ?v= on both pages.
-        const APP_VERSION = '4.57.0', APP_VERSION_DATE = '3 Dec 2026';
+        const APP_VERSION = '4.58.0', APP_VERSION_DATE = '3 Dec 2026';
         // ==========================================
         // SINGLE INSTANCE CLASSES
         // ==========================================
@@ -2996,6 +2996,74 @@
         // {id, asset, qid ('' = the machine), text, at, by, rev, editedAt, editedBy, hist[{text, at, by}], deleted...}.
         // Server mode: saved one at a time through api/notes, stamped with the signed-in user, in the activity log.
         // Local mode (no server, the demo): kept in this browser like everything else.
+        // v4.58 Risk acceptance: the saving rules, shared by the classic site and the new site (one place for them).
+        // A record per machine: whole machine (scope 'asset': the register's riskStatus follows it) or chosen findings (QIDs).
+        // Accepting the same thing again replaces the open record (no duplicates); ids never repeat (v4.47.2).
+        class RiskAccept {
+            static STATUSES = ['Risk Accepted', 'Awaiting Patch', 'Resolved', 'Open'];
+            static list() { return StorageService.load(StorageService.KEYS.RISK_ACCEPTANCES) || []; }
+            static newId(acc) { let id; do { id = 'RA-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10); } while (acc.some(x => x.id === id)); return id; }
+            static _setRisk(names, status) {
+                if (!names.length) return;
+                const reg = StorageService.load(StorageService.KEYS.ASSET_REGISTER) || [], sum = StorageService.load(StorageService.KEYS.VULN_ASSET_SUMMARY) || [], set = new Set(names);
+                reg.forEach(r => { if (set.has(r.normalizedName)) r.riskStatus = status; });
+                sum.forEach(v => { if (set.has(v.name)) v.riskStatus = status; });
+                StorageService.save(StorageService.KEYS.ASSET_REGISTER, reg);
+                StorageService.save(StorageService.KEYS.VULN_ASSET_SUMMARY, sum);
+            }
+            // spec = { assets, scope: 'asset'|'finding', qids, status, reason, control, approver, accDate, revDate, expDate }
+            static apply(spec) {
+                const acc = this.list(), reg = StorageService.load(StorageService.KEYS.ASSET_REGISTER) || [], regM = new Map(reg.map(r => [r.normalizedName, r]));
+                const exScope = spec.scope === 'asset' ? 'asset' : 'finding', qids = exScope === 'finding' ? [...new Set((spec.qids || []).map(String).filter(x => /^\d+$/.test(x)))] : [];
+                if (exScope === 'finding' && !qids.length) throw new Error('Give at least one QID, or choose the whole machine.');
+                if (!spec.assets || !spec.assets.length) throw new Error('No machines chosen.');
+                let made = 0, replaced = 0;
+                spec.assets.forEach(assetName => {
+                    const r = regM.get(assetName);
+                    const record = { id: this.newId(acc), asset: assetName, owner: r ? r.owner : 'Unknown', service: r ? r.service : 'Unclassified',
+                        reason: spec.reason || '', control: spec.control || '', approver: spec.approver || '', status: spec.status || 'Risk Accepted', accDate: spec.accDate || '', revDate: spec.revDate || '', expDate: spec.expDate || '',
+                        scope: exScope, qids, proposer: (StorageService.me && StorageService.me.user) || '' };
+                    const same = (x) => (x.scope || 'asset') === exScope && (exScope === 'asset' || (x.qids || []).slice().sort().join(',') === qids.slice().sort().join(','));
+                    const i = acc.findIndex(x => x.asset === assetName && (x.status === 'Risk Accepted' || x.status === 'Open') && same(x));
+                    if (i > -1) { acc[i] = record; replaced++; } else { acc.push(record); made++; }
+                });
+                if (exScope === 'asset') this._setRisk(spec.assets, spec.status || 'Risk Accepted');
+                StorageService.save(StorageService.KEYS.RISK_ACCEPTANCES, acc);
+                return { made, replaced };
+            }
+            // revoke: gone from the list; a whole-machine one sets the machine back to Open
+            static revoke(ids) {
+                const set = new Set(ids), acc = this.list(), gone = acc.filter(x => set.has(x.id));
+                StorageService.save(StorageService.KEYS.RISK_ACCEPTANCES, acc.filter(x => !set.has(x.id)));
+                this._setRisk(gone.filter(x => (x.scope || 'asset') !== 'finding').map(x => x.asset), 'Open');
+                return gone.length;
+            }
+            // change several at once: { expDate, revDate, approve: true (Open -> Risk Accepted, with approver and date) }
+            static change(ids, ch) {
+                const set = new Set(ids), acc = this.list(), whole = [];
+                let n = 0;
+                acc.forEach(x => {
+                    if (!set.has(x.id)) return; n++;
+                    if (ch.expDate) x.expDate = ch.expDate;
+                    if (ch.revDate) x.revDate = ch.revDate;
+                    if (ch.approve && x.status === 'Open') { x.status = 'Risk Accepted'; x.accDate = new Date().toISOString().slice(0, 10); if (ch.approver) x.approver = ch.approver; if ((x.scope || 'asset') !== 'finding') whole.push(x.asset); }
+                });
+                StorageService.save(StorageService.KEYS.RISK_ACCEPTANCES, acc);
+                this._setRisk(whole, 'Risk Accepted');
+                return n;
+            }
+            // its state in words (the classic list's words): expired first, then expiring, review due, requested
+            static state(a, now = Date.now()) {
+                if (a.status !== 'Risk Accepted' && a.status !== 'Open') return 'Other: ' + (a.status || '–');
+                const exp = a.expDate ? Date.parse(a.expDate + 'T23:59:59Z') - now : null;
+                if (a.expDate && exp < 0) return '✖ Expired';
+                if (a.expDate && exp <= 30 * 864e5) return '⚠ Expires within 30 days';
+                if (a.revDate && Date.parse(a.revDate) < now) return '◐ Review due';
+                if (a.status === 'Open') return 'Requested (not approved)';
+                return 'In force';
+            }
+        }
+
         class AssetNotes {
             static KEY = 'gov_asset_notes';
             static server() { return StorageService.mode === 'server'; }
@@ -10187,10 +10255,6 @@ Finish with a "Verify" section saying how to confirm in Qualys (agent check-in o
             }
 
             saveRiskAcceptance() {
-                const acceptances = StorageService.load(StorageService.KEYS.RISK_ACCEPTANCES) || [];
-                const reg = StorageService.load(StorageService.KEYS.ASSET_REGISTER) || [];
-                const vulnSum = StorageService.load(StorageService.KEYS.VULN_ASSET_SUMMARY) || [];
-                
                 const scope = document.getElementById('ra-apply-scope').value;
                 const targetAssets = scope === 'FILTERED' ? this.raState.filteredAssets : this.raState.selectedAssets;
                 
@@ -10210,39 +10274,8 @@ Finish with a "Verify" section saying how to confirm in Qualys (agent check-in o
                 const revDate = document.getElementById('ra-rev-date').value;
                 const expDate = document.getElementById('ra-exp-date').value;
 
-                targetAssets.forEach(assetName => {
-                    // Update Asset Register
-                    const rIdx = reg.findIndex(r => r.normalizedName === assetName);
-                    if (exScope === 'asset') {
-                        if (rIdx > -1) reg[rIdx].riskStatus = newStatus;
-                        // Update Vuln Summary Bucket
-                        const vIdx = vulnSum.findIndex(v => v.name === assetName);
-                        if (vIdx > -1) vulnSum[vIdx].riskStatus = newStatus;
-                    }
-
-                    // Append to Risk Acceptance Ledger
-                    // v4.47.2: a bulk acceptance made every id in the same millisecond, only a random 0-999 apart (two machines
-                    // once got the same id); now a longer random part, and never an id already in the list
-                    let id; do { id = 'RA-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10); } while (acceptances.some(x => x.id === id));
-                    const record = {
-                        id,
-                        asset: assetName,
-                        owner: rIdx > -1 ? reg[rIdx].owner : 'Unknown',
-                        service: rIdx > -1 ? reg[rIdx].service : 'Unclassified',
-                        reason, control, approver, status: newStatus, accDate, revDate, expDate,
-                        scope: exScope, qids: exScope === 'finding' ? qids : [], proposer: (StorageService.me && StorageService.me.user) || ''
-                    };
-                    
-                    // Replace an existing open record of the same kind (whole asset, or the same QIDs) to avoid duplicates
-                    const same = (x) => (x.scope || 'asset') === exScope && (exScope === 'asset' || (x.qids || []).slice().sort().join(',') === qids.slice().sort().join(','));
-                    const existingIdx = acceptances.findIndex(x => x.asset === assetName && (x.status === 'Risk Accepted' || x.status === 'Open') && same(x));
-                    if (existingIdx > -1) acceptances[existingIdx] = record;
-                    else acceptances.push(record);
-                });
-                
-                StorageService.save(StorageService.KEYS.ASSET_REGISTER, reg);
-                StorageService.save(StorageService.KEYS.VULN_ASSET_SUMMARY, vulnSum);
-                StorageService.save(StorageService.KEYS.RISK_ACCEPTANCES, acceptances);
+                try { RiskAccept.apply({ assets: targetAssets, scope: exScope, qids, status: newStatus, reason, control, approver, accDate, revDate, expDate }); }      // v4.58: the shared rules
+                catch (e) { alert(e.message); return; }
                 this.invalidateVulnData();
                 
                 // Clear selections
@@ -10263,25 +10296,8 @@ Finish with a "Verify" section saying how to confirm in Qualys (agent check-in o
 
             deleteRiskAcceptance(id, assetName) {
                 if (!confirm('Are you sure you want to revoke this risk acceptance?')) return;
-                
-                let acceptances = StorageService.load(StorageService.KEYS.RISK_ACCEPTANCES) || [];
-                const gone = acceptances.find(x => x.id === id);
-                acceptances = acceptances.filter(x => x.id !== id);
-                StorageService.save(StorageService.KEYS.RISK_ACCEPTANCES, acceptances);
+                RiskAccept.revoke([id]);          // v4.58: the shared rules (a whole-machine one sets the machine back to Open)
                 this.invalidateVulnData();
-                if (gone && gone.scope === 'finding') { this.renderRiskAcceptances(); return; }   // the asset's own status is untouched
-                
-                // Reset asset status back to Open
-                const reg = StorageService.load(StorageService.KEYS.ASSET_REGISTER) || [];
-                const rIdx = reg.findIndex(r => r.normalizedName === assetName);
-                if (rIdx > -1) reg[rIdx].riskStatus = 'Open';
-                StorageService.save(StorageService.KEYS.ASSET_REGISTER, reg);
-                
-                const vulnSum = StorageService.load(StorageService.KEYS.VULN_ASSET_SUMMARY) || [];
-                const vIdx = vulnSum.findIndex(v => v.name === assetName);
-                if (vIdx > -1) vulnSum[vIdx].riskStatus = 'Open';
-                StorageService.save(StorageService.KEYS.VULN_ASSET_SUMMARY, vulnSum);
-                
                 this.renderDashboard();
                 this.renderRiskAcceptances();
             }

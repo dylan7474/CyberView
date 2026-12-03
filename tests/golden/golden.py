@@ -330,6 +330,9 @@ async def server(url, update, user, password):
         same_t = all(str(v).startswith("same") for v in L["teams"].values())
         print(f"  {'PASS' if same_t else 'FAIL'} the Work list from the server = the one worked out in the browser: {', '.join(t + ' ' + str(v) for t, v in L['teams'].items())}")
         panels = L.get("fix") == "ok" and L.get("fixAutomox") == "automox steps" and L.get("machine") == "ok" and str(L.get("machineList")).startswith("all")
+        rk = str(L.get("riskAccept") or "")
+        print(f"  {'PASS' if rk == 'ok' else 'FAIL'} risk acceptance on the new site: accepting one fix drops exactly its findings on the server, listed in force, no duplicate, revoke brings them back, whole machine sets and resets riskStatus ({rk})")
+        ok &= rk == 'ok'
         tk = str(L.get("tasks") or "")
         print(f"  {'PASS' if tk.startswith('ok') else 'FAIL'} Tasks page = the classic Remediation counts; views, tiles, ▾ filters, CSV and a task page ({tk})")
         ok &= tk.startswith('ok')

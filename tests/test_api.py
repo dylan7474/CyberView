@@ -157,6 +157,9 @@ if st == 200:
     check("investigation: without fixed= the answer stays as small as before", st2 == 200 and "history" not in m2 and "fixed" not in m2)
 else:
     print("NOTE investigation: /api/q/machine answered", st, "(no findings data yet on this stack); the golden run checks it")
+# v4.60 Qualys evidence: a viewer may ask (GET); with no Qualys connection the answer says so plainly
+st, ev = vw.call("GET", "/api/q/evidence?qids=106410")
+check("evidence: asked without a Qualys connection, a clear 503 'not set up' (never a crash or a login error)", st == 503 and ev.get("kind") == "setup" and "not set up" in ev.get("error", ""), (st, ev))
 st, hist = admin.call("GET", "/api/history?user=ed1&collection=gov_asset_register")
 check("history: added and removed", {h["action"] for h in hist} >= {"add", "change", "remove"}, [h["action"] for h in hist])
 big = [{"normalizedName": f"b{i}"} for i in range(700)]

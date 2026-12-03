@@ -84,6 +84,9 @@ button, input, select { font: inherit; color: inherit; }
 a { color: var(--accent); }
 
 /* ---------- header ---------- */
+details.ev { margin-top: 4px; } details.ev summary { cursor: pointer; font-size: 12px; color: var(--t2, inherit); }
+.evtxt { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; max-height: 14em; overflow: auto; background: var(--subtle); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 2px 0 6px; }
+@media print { details.ev > *:not(summary) { display: block; } .evtxt { max-height: none; } }
 header.top { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 30; }
 .topbar { display: flex; align-items: center; gap: 12px; height: 56px; }
 .brand { display: flex; align-items: center; gap: 10px; cursor: pointer; background: none; border: 0; padding: 0; }
@@ -375,7 +378,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.59.0"></script>
+<script src="app.js?v=4.60.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -2289,11 +2292,12 @@ const UI = {
     fixCsv() {
         const c = this._fixCtx; if (!c) return;
         const MS = c.msrc && c.msrc.byOs, msKb = (os) => MS ? [...new Set((MS[String(os || '').slice(0, 200)] || []).map(m => m.kb))].join('; ') : '';
-        const rows = [['Machine', 'Team', 'Service', 'OS', 'Priority', 'Due', 'Automox', 'When', 'Why', 'Packages', 'First found', 'Age (days)', 'QIDs', ...(MS ? ['Microsoft update'] : [])]];
+        const evK = this.evQids(c.g).join(','), evOn = this.evGot('q', evK);
+        const rows = [['Machine', 'Team', 'Service', 'OS', 'Priority', 'Due', 'Automox', 'When', 'Why', 'Packages', 'First found', 'Age (days)', 'QIDs', ...(MS ? ['Microsoft update'] : []), ...(evOn ? ['Qualys evidence'] : [])]];
         c.rows.forEach(({ x, a }) => { const r = c.reg(x.d.asset);
             rows.push([r.originalName || x.d.asset, r.owner || 'Unknown', r.service || 'Unclassified', r.os || '', 'P' + x.e.p, x.e.due ? new Date(x.e.due).toISOString().slice(0, 10) : '',
                 a ? ({ will: 'will install', later: 'later', blocked: 'blocked', manual: 'by hand', done: 'installed' }[a.b] || a.b) : '', a && a.when ? new Date(a.when).toISOString().slice(0, 10) : '', a ? a.why || '' : '', a ? (a.pkgs || []).join('; ') : '',
-                String(x.d.first || '').slice(0, 10), x.d.age || 0, (x.qids || [x.d.qid]).join(' '), ...(MS ? [msKb(r.os)] : [])]); });
+                String(x.d.first || '').slice(0, 10), x.d.age || 0, (x.qids || [x.d.qid]).join(' '), ...(MS ? [msKb(r.os)] : []), ...(evOn ? [this.evPlain(this.evFor('q', evK, x.d.asset, x.qids || [x.d.qid]))] : [])]); });
         this.download(`machines-${String(c.g.family ? c.g.title : 'qid-' + c.g.qid).replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(0, 60)}.csv`, this.csvText(rows), 'text/csv');
         StorageService.toast(`Exported ${fmtNum(c.rows.length)} machines`);
     },
@@ -2404,12 +2408,12 @@ const UI = {
             <div class="card pad"><div class="row between"><h2 style="margin:0">${ic('d-sliders-horizontal')} AI remediation plan</h2><span class="row"><button class="btn sm" onclick="UI.ai('qid', '${esc(String(rep.qid))}')">Generate</button><button class="btn sm" title="Ask again" onclick="UI.ai('qid', '${esc(String(rep.qid))}', true)">${ic('b-arrows-clockwise')}</button></span></div>
                 <div id="ai-out" data-key="qid:${esc(String(rep.qid))}" class="small" style="margin-top:8px">${app.aiCache.get('qid:' + rep.qid) || '<span class="t2">A rollout plan across these machines: order, batching by service and OS, change risk, steps per OS, and how to verify. Uses the AI settings from the classic site (Chrome\'s on-device AI by default).</span>'}</div></div>`)
             + panel('mach', `<div class="card"><div class="pad row between"><div><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(g.machines.size)})</h2><p class="tiny muted" style="margin:4px 0 0">Click a machine for everything open on it. ✎ edits it.${D.lean && rows.length > 300 ? ` The first 300 of ${fmtNum(rows.length)}, most urgent first: Machine list and CSV download them all.` : ''}</p></div>
-                <span class="row"><button class="btn sm" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn sm" onclick="UI.fixCsv()">${ic('b-download-simple')} CSV</button></span></div>
-                <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Priority</th><th>Automox</th><th class="hide-sm">Found</th></tr></thead><tbody>
+                <span class="row">${this.evBar('q', this.evQids(g).join(','))}<button class="btn sm" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn sm" onclick="UI.fixCsv()">${ic('b-download-simple')} CSV</button></span></div>
+                <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Priority</th><th>Automox</th><th class="hide-sm">Found</th>${this.evGot('q', this.evQids(g).join(',')) ? '<th>Qualys evidence</th>' : ''}</tr></thead><tbody>
                 ${(D.lean ? rows.slice(0, 300) : rows).map(({ x, a }) => { const r = reg(x.d.asset), nn = AssetNotes.forFinding(x.d.asset, x.d.qid).length;
                     const st = !a ? '<span class="muted">–</span>' : `<strong>${{ will: '⟳ will install', later: `${ic('b-clock')} later`, blocked: '⚠ blocked', manual: ic('b-hand') + ' by hand', done: '✓ installed' }[a.b] || esc(a.b)}</strong>${a.when ? ' · ' + esc(day(a.when)) : ''}<div class="tiny muted">${esc(a.why || '')}${a.pkgs.length ? ' · ' + esc(a.pkgs.slice(0, 2).join(', ')) : ''}</div>`;
                     return `<tr class="click" data-n="${esc(x.d.asset)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(r.originalName || x.d.asset)}</span>${this.pen(x.d.asset)}${nn ? ` <span class="chip" title="Comments on this finding">${ic('b-chat-circle-text')} ${nn}</span>` : ''}<div class="tiny muted">${esc(r.owner || 'Unknown')} · ${esc(r.service || 'Unclassified')} · ${esc(String(r.os || '').slice(0, 40))}${x.n > 1 ? ` · ${fmtNum(x.n)} findings` + (g.family ? ' (QID ' + esc(x.qids.join(', ')) + ')' : '') : g.family ? ' · QID ' + esc(x.d.qid) : ''}</div></td>
-                        <td>${this.pBadge(x.e.p, x.e.word)}<div class="tiny">${this.dueTxt(x.e.due)}</div></td><td class="small">${st}</td><td class="hide-sm small nowrap">${esc(String(x.d.first || '').slice(0, 10))}<div class="tiny muted">${fmtNum(x.d.age || 0)} d</div></td></tr>`; }).join('')}
+                        <td>${this.pBadge(x.e.p, x.e.word)}<div class="tiny">${this.dueTxt(x.e.due)}</div></td><td class="small">${st}</td><td class="hide-sm small nowrap">${esc(String(x.d.first || '').slice(0, 10))}<div class="tiny muted">${fmtNum(x.d.age || 0)} d</div></td>${this.evGot('q', this.evQids(g).join(',')) ? `<td onclick="event.stopPropagation()" style="min-width:260px">${this.evHTML(this.evFor('q', this.evQids(g).join(','), x.d.asset, x.qids || [x.d.qid]), true)}</td>` : ''}</tr>`; }).join('')}
                 </tbody></table></div></div>`)
             + panel('bg', `<div class="card pad"><h2>${ic('b-warning')} What it is</h2>
                 <div class="kv"><div><span>Machines</span><b>${fmtNum(g.machines.size)}</b></div><div><span>Severity</span><b>${esc(String(q.sev || '–'))}${q.cves?.[0]?.cvss ? ' · CVSS ' + esc(q.cves[0].cvss) : ''}</b></div><div><span>Patch released</span><b>${relDate(q.patchReleased)}</b></div><div><span>Oldest finding</span><b>${fmtNum(Math.max(0, ...list.map(d => d.age || 0)))} d</b></div></div>
@@ -2636,10 +2640,10 @@ const UI = {
         this._invList = list;
         const th = (k) => `<th class="nowrap">${this.ILABEL[k]}<button class="fbtn ${F[k] ? 'on' : ''}" onclick="event.stopPropagation(); UI.mfOpen('inv', '${k}', this)" aria-label="Filter ${this.ILABEL[k]}">▾${F[k] ? ' filtered' : ''}</button></th>`;
         const chips = Object.entries(F).map(([k, f]) => `<button class="chip" onclick="UI.mfSet('inv', '${k}', null)" title="Remove this filter">${esc(this.ILABEL[k] || k)}: ${esc(f.q !== undefined ? '“' + f.q + '”' : f.vals.length <= 2 ? f.vals.join(', ') : f.vals.slice(0, 2).join(', ') + ' +' + (f.vals.length - 2))} ✕</button>`).join('');
-        el.innerHTML = `<div class="pad row between"><h2 style="margin:0">${ic('b-wrench')} Open findings: ${fmtNum(list.length)} of ${fmtNum(V.groups.length)} fix${V.groups.length === 1 ? '' : 'es'}</h2><span class="row no-print"><span class="tiny muted">${esc(PriorityModel.preset(this.saved.preset).name)}</span><button class="btn sm" onclick="UI.invCsv('open')" ${list.length ? '' : 'disabled'} title="Every fix that matches the filters">${ic('b-download-simple')} CSV</button></span></div>
+        el.innerHTML = `<div class="pad row between"><h2 style="margin:0">${ic('b-wrench')} Open findings: ${fmtNum(list.length)} of ${fmtNum(V.groups.length)} fix${V.groups.length === 1 ? '' : 'es'}</h2><span class="row no-print">${this.evBar('m', V.name)}<span class="tiny muted">${esc(PriorityModel.preset(this.saved.preset).name)}</span><button class="btn sm" onclick="UI.invCsv('open')" ${list.length ? '' : 'disabled'} title="Every fix that matches the filters">${ic('b-download-simple')} CSV</button></span></div>
             ${chips ? `<div class="fchips no-print">${chips}<button class="linkbtn small" onclick="UI.mfClear('inv')">Clear all filters</button></div>` : ''}
             <div class="scroll"><table class="tbl"><thead><tr>${['p', 'fix', 'exploited', 'automox', 'due'].map(th).join('')}<th class="no-print"></th></tr></thead><tbody>
-            ${list.map(g => `<tr class="click" data-k="${esc(g.key)}" onclick="UI.openFix(this.dataset.k)"><td style="width:1%">${this.pBadge(g.p, g.word)}</td><td><div class="machine">${esc(g.title)}${g.family ? ` <span class="chip pts">${fmtNum(g.members.length)} updates</span>` : ''}</div><div class="tiny t2">${g.family ? '' : 'QID ' + esc(g.qid) + (g.cve ? ' · ' + esc(g.cve) : '')}${(g.why || []).length ? ' · ' + esc(g.why.join(' · ')) : ''}</div></td>
+            ${list.map(g => `<tr class="click" data-k="${esc(g.key)}" onclick="UI.openFix(this.dataset.k)"><td style="width:1%">${this.pBadge(g.p, g.word)}</td><td><div class="machine">${esc(g.title)}${g.family ? ` <span class="chip pts">${fmtNum(g.members.length)} updates</span>` : ''}</div><div class="tiny t2">${g.family ? '' : 'QID ' + esc(g.qid) + (g.cve ? ' · ' + esc(g.cve) : '')}${(g.why || []).length ? ' · ' + esc(g.why.join(' · ')) : ''}</div>${this.evHTML(this.evFor('m', V.name, V.name, g.qids || [g.qid]))}</td>
                 <td class="small">${g.kev ? '<span class="chip hot">⚑ CISA KEV</span>' : g.exploited ? '<span class="chip hot">⚑ exploited</span>' : '<span class="muted">–</span>'}</td><td class="small nowrap">${esc(g._ax)}</td><td class="nowrap">${this.dueTxt(g.due)}</td><td class="nowrap no-print"><span class="btn sm">How to fix ${ic('b-arrow-right')}</span></td></tr>`).join('') || `<tr><td colspan="6" class="empty">${V.groups.length ? 'No fix matches these filters.' : '✓ Nothing open on this machine.'}</td></tr>`}
             </tbody></table></div>`;
     },
@@ -2647,12 +2651,51 @@ const UI = {
         const V = this._inv; if (!V) return;
         const nm = String(V.r.originalName || V.name).replace(/[^a-z0-9]+/gi, '-').toLowerCase();
         let rows;
-        if (kind === 'open') rows = [['Priority', 'Fix', 'QIDs', 'CVE', 'Exploited', 'Automox', 'Due', 'Overdue', 'Why'], ...(this._invList || V.groups).map(g => ['P' + g.p, plain(g.title), (g.qids || [g.qid]).join(' '), g.cve || '', this.icol('exploited', g), g._ax, g.due ? new Date(g.due).toISOString().slice(0, 10) : '', g.overdue ? 'yes' : '', (g.why || []).join('; ')])];
+        const evOn = kind === 'open' && this.evGot('m', V.name);
+        if (kind === 'open') rows = [['Priority', 'Fix', 'QIDs', 'CVE', 'Exploited', 'Automox', 'Due', 'Overdue', 'Why', ...(evOn ? ['Qualys evidence'] : [])],  ...(this._invList || V.groups).map(g => ['P' + g.p, plain(g.title), (g.qids || [g.qid]).join(' '), g.cve || '', this.icol('exploited', g), g._ax, g.due ? new Date(g.due).toISOString().slice(0, 10) : '', g.overdue ? 'yes' : '', (g.why || []).join('; '), ...(evOn ? [this.evPlain(this.evFor('m', V.name, V.name, g.qids || [g.qid]))] : [])])];
         else if (kind === 'fixed') rows = [['No longer found after', 'QID', 'Fix', 'Severity', 'Port', 'First found', 'CVEs'], ...V.fixed.map(f => [String(f.last).slice(0, 10), f.qid, plain(f.title), f.sev, f.port, String(f.first).slice(0, 10), (f.cves || []).join(' ')])];
         else rows = [['Patch', 'Version', 'Severity', 'CVEs', 'Known exploited', 'Reboot', 'Ignored', 'Deferred to'], ...V.pend.map(x => [x.n, x.v, x.sev, typeof x.cves === 'number' ? x.cves : (x.cves || []).length, x.kev ? 'yes' : '', x.reboot ? 'yes' : '', x.ignored ? 'yes' : '', x.deferred || ''])];
         this.download(`machine-${nm}-${kind === 'open' ? 'open-findings' : kind === 'fixed' ? 'fixed' : 'automox-patches'}.csv`, this.csvText(rows), 'text/csv');
         StorageService.toast(`Exported ${fmtNum(rows.length - 1)} rows`);
     },
+    // ---------- v4.60 Qualys evidence: what Qualys found for each open finding (installed version, path, registry value),
+    // asked of Qualys when someone presses the button (/api/q/evidence), for one machine or one fix. Kept 4 hours on the server.
+    ev: {},
+    evQids(g) { return [...new Set((g.members && g.members.length ? g.members.map(m => m.qid) : [g.qid]).map(String))].slice(0, 50); },
+    evGot(kind, arg) { const e = this.ev[kind + ':' + arg]; return !!(e && e.by); },
+    evBar(kind, arg) {
+        const e = this.ev[kind + ':' + arg], k = esc(JSON.stringify(arg));
+        if (!e) return `<button class="btn sm" onclick="UI.evLoad('${kind}', ${k}, 0)" title="Ask Qualys what it found for each open finding: installed version, file path, registry value. Read-only.">${ic('b-magnifying-glass')} Qualys evidence</button>`;
+        if (e.loading) return `<span class="small" role="status">⟳ Asking Qualys…${kind === 'q' ? ' (up to a minute for a fix on many machines)' : ''}</span>`;
+        if (e.error) return `<span class="small" role="alert"><span class="st bad">✖ ${esc(e.error)}</span> <button class="linkbtn small" onclick="UI.evLoad('${kind}', ${k}, 0)">Try again</button></span>`;
+        const t = new Date(e.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        return `<span class="tiny muted" title="Evidence is as of each machine's last Qualys scan">✓ Qualys evidence from ${t}${e.cached ? ' (kept)' : ''}${e.more ? ' · first 1,000 machines' : ''}</span><button class="linkbtn small" onclick="UI.evLoad('${kind}', ${k}, 1)" title="Ask Qualys again (when the answer is over 10 minutes old)">Refresh</button>`;
+    },
+    async evLoad(kind, arg, refresh) {
+        const key = kind + ':' + arg; this.ev[key] = { loading: true }; this.evRepaint(kind);
+        const q = new URLSearchParams(kind === 'm' ? { machine: arg } : { qids: arg, team: this.team }); if (refresh) q.set('refresh', '1');
+        try {
+            const r = await fetch('api/q/evidence?' + q, { headers: { 'X-Requested-With': 'portal' } });
+            const j = await r.json().catch(() => ({ error: `The server answered ${r.status}` }));
+            this.ev[key] = j.error ? { error: j.error } : j;
+        } catch (e) { this.ev[key] = { error: 'Could not reach the server' }; }
+        this.evRepaint(kind);
+    },
+    evRepaint(kind) { if (kind === 'm' && document.getElementById('inv-open') && this._inv) this.invPaint(); else this.render(); },
+    // the evidence for one machine and the QIDs of one row: [{ qid, rows: [{port, proto, status, last, text, cut}] }]
+    evFor(kind, arg, name, qids) {
+        const e = this.ev[kind + ':' + arg]; if (!e || !e.by) return null;
+        const m = e.by[name]; if (!m) return [];
+        return (qids || []).map(String).filter(q => m.d[q]).map(q => ({ qid: q, rows: m.d[q], scan: m.scan }));
+    },
+    evHTML(items, cell) {
+        if (items === null) return '';
+        if (!items.length) return cell ? '<span class="tiny muted">– not in Qualys’s answer</span>' : '';
+        const n = items.reduce((a, x) => a + x.rows.length, 0);
+        return `<details class="ev" onclick="event.stopPropagation()"><summary>${ic('b-magnifying-glass')} What Qualys found${n > 1 ? ` (${fmtNum(n)})` : ''}</summary>${items.map(x => x.rows.map(r =>
+            `<div class="tiny t2">QID ${esc(x.qid)}${r.port ? ` · port ${esc(r.port)}/${esc(r.proto)}` : ''} · last found ${esc(String(r.last).slice(0, 10))}</div><div class="evtxt">${esc(r.text || '(Qualys gave no detail for this finding)')}${r.cut ? '\n… (cut short)' : ''}</div>`).join('')).join('')}</details>`;
+    },
+    evPlain(items) { return !items ? '' : items.map(x => x.rows.map(r => (items.length > 1 || x.rows.length > 1 ? `QID ${x.qid}${r.port ? ' port ' + r.port : ''}: ` : '') + (r.text || '')).join('\n')).join('\n'); },
     invSummary() {
         const V = this._inv; if (!V) return '';
         const r = V.r, tier = StatusEngine.tierOf(r) ? 'Tier ' + StatusEngine.tierCode(r) : 'tier not set';

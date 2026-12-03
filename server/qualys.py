@@ -139,14 +139,15 @@ def _auth_failed(where, code):
     return QxError("auth", msg)
 
 
-def _request(url, data, headers, where, login=True):
+def _request(url, data, headers, where, login=True, count=True):
     """One HTTP call with retries for dropped connections (seen ~1 in 20 on the Qualys API), rate limits and 5xx.
     A refused login (401) is never retried."""
     last = None
     for attempt in range(6):
-        if _calls[0] >= MAX_CALLS:
-            raise QxError("rate", f"Stopped after {MAX_CALLS} calls to stay inside Qualys's hourly limit")
-        _calls[0] += 1
+        if count:                                        # the sync's budget; the evidence look-ups keep their own (EV_CALLS)
+            if _calls[0] >= MAX_CALLS:
+                raise QxError("rate", f"Stopped after {MAX_CALLS} calls to stay inside Qualys's hourly limit")
+            _calls[0] += 1
         req = urllib.request.Request(url, data=data, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=300) as r:
@@ -182,12 +183,12 @@ def _request(url, data, headers, where, login=True):
                              "Check the server can make HTTPS connections out to it (DNS, firewall, proxy).")
 
 
-def vm(path, params, what):
+def vm(path, params, what, count=True):
     """POST to the VM API (form-encoded, so long QID lists fit) and return the parsed XML root."""
     tok = base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
     code, body, _ = _request(API + path, urllib.parse.urlencode(params).encode(),
                              {"Authorization": "Basic " + tok, "X-Requested-With": "governance-portal",
-                              "Content-Type": "application/x-www-form-urlencoded"}, what)
+                              "Content-Type": "application/x-www-form-urlencoded"}, what, count=count)
     try:
         root = ET.fromstring(body)
     except ET.ParseError:
@@ -722,6 +723,130 @@ def _changes(hosts):
     return {"since": prev["syncId"], "sameScope": prev.get("scope", "") == TAG, "open": len(now_open),
             "newOpen": len(now_open - was_open), "closed": len(was_open - now_open),
             "hostsAdded": len(now_h - was_h), "hostsGone": len(was_h - now_h)}
+
+
+# ------------------------------------------------------------------ v4.60 evidence: the RESULTS text of open findings, on demand
+# What Qualys found on the machine (installed version, file path, registry key...). Not in the sync (it would make it
+# several times bigger): asked for when someone looks, one machine or one fix at a time, and kept for EV_TTL.
+EV_TTL = 4 * 3600                 # an answer is reused this long
+EV_REFRESH = 600                  # Refresh asks Qualys again only when the answer is older than this
+EV_CALLS = 60                     # calls an hour for evidence: well inside Qualys's 300, leaving the sync its share
+EV_PAGES = 10                     # a fix on more hosts than this many pages (100 hosts each) shows the first ones
+EV_TEXT = 4000                    # characters of one finding's evidence
+_ev = {"cache": {}, "calls": [], "lock": threading.Lock(), "index": None}
+
+
+def _ev_budget():
+    now = time.time()
+    with _ev["lock"]:
+        _ev["calls"] = [t for t in _ev["calls"] if now - t < 3600]
+        rem = (_job.get("rate") or {}).get("remaining")
+        if len(_ev["calls"]) >= EV_CALLS:
+            raise QxError("rate", f"Evidence look-ups are limited to {EV_CALLS} calls to Qualys an hour, and that many have been made: try again later")
+        if rem is not None and rem < 25 and _job.get("running"):
+            raise QxError("rate", "The Qualys sync is using the hourly allowance: try again when it has finished")
+        _ev["calls"].append(now)
+
+
+def parse_evidence(root):
+    """{hostId: {"scan": ..., "d": {qid: [{port, proto, status, last, text}]}}} from a Host List Detection reply."""
+    out = {}
+    for h in root.findall(".//HOST_LIST/HOST"):
+        x = out.setdefault(h.findtext("ID"), {"scan": h.findtext("LAST_SCAN_DATETIME") or "", "ip": h.findtext("IP") or "",
+                                              "n": h.findtext("DNS") or h.findtext("NETBIOS") or h.findtext("IP") or "", "a": h.findtext("ASSET_ID") or "", "d": {}})
+        for d in h.findall("./DETECTION_LIST/DETECTION"):
+            t = (d.findtext("RESULTS") or "").replace("\r\n", "\n").strip()
+            x["d"].setdefault(d.findtext("QID"), []).append({
+                "port": d.findtext("PORT") or "", "proto": (d.findtext("PROTOCOL") or "").lower(),
+                "status": STATUS.get((d.findtext("STATUS") or "").lower(), (d.findtext("STATUS") or "").upper()),
+                "last": d.findtext("LAST_FOUND_DATETIME") or "", "text": t[:EV_TEXT], "cut": len(t) > EV_TEXT})
+    return out
+
+
+def evidence(host_ids=None, qids=None, refresh=False):
+    """The evidence of the open findings on these hosts (one machine), or of these QIDs on every host (one fix).
+    Read-only. Returns (answer, fetched_at, from_cache, more_hosts)."""
+    if not configured():
+        raise QxError("setup", "The Qualys connection is not set up on this server")
+    host_ids = sorted({str(h) for h in (host_ids or []) if str(h).strip()}, key=_int)
+    qids = sorted({str(q) for q in (qids or []) if str(q).strip().isdigit()}, key=_int)
+    if not host_ids and not qids:
+        raise QxError("data", "Nothing to look up")
+    key = (tuple(host_ids), tuple(qids))
+    hit = _ev["cache"].get(key)
+    if hit and (time.time() - hit[1] < (EV_REFRESH if refresh else EV_TTL)):
+        return hit[0], hit[1], True, hit[2]
+    out, id_min, pages, more = {}, None, 0, False
+    while True:
+        _ev_budget()
+        p = _scope({"action": "list", "truncation_limit": 100, "show_results": 1, "show_qds": 0, "show_asset_id": 1,
+                    "status": "New,Active,Re-Opened"})
+        if host_ids:
+            p["ids"] = ",".join(host_ids)
+        if qids:
+            p["qids"] = ",".join(qids)
+        if id_min:
+            p["id_min"] = id_min
+        root = vm("/api/2.0/fo/asset/host/vm/detection/", p, "evidence", count=False)
+        for hid, x in parse_evidence(root).items():
+            if hid in out:
+                for q, rows in x["d"].items():
+                    out[hid]["d"].setdefault(q, []).extend(rows)
+            else:
+                out[hid] = x
+        pages += 1
+        id_min = _next_id(root)
+        if not id_min:
+            break
+        if pages >= EV_PAGES:
+            more = True
+            break
+    at = time.time()
+    with _ev["lock"]:
+        if len(_ev["cache"]) > 300:                        # keep the newest
+            for k in sorted(_ev["cache"], key=lambda k: _ev["cache"][k][1])[:100]:
+                _ev["cache"].pop(k, None)
+        _ev["cache"][key] = (out, at, more)
+    return out, at, False, more
+
+
+def match_hosts(reg, hosts, norm):
+    """Qualys host id -> machine name: the register's asset id first (as the sync applies hosts), then the name (norm =
+    the site's name rule), then an IP only one machine has."""
+    by_a = {str(r.get("assetId")): r.get("normalizedName") for r in reg if r.get("assetId")}
+    names = {r.get("normalizedName") for r in reg}
+    ips = {}
+    for r in reg:
+        if r.get("ipv4Address"):
+            ips.setdefault(r["ipv4Address"], []).append(r.get("normalizedName"))
+    out = {}
+    for h in hosts:
+        n = by_a.get(h["a"]) if h["a"] else None
+        if not n and h["n"]:
+            k = norm(h["n"])
+            n = k if k in names else None
+        if not n and h["ip"] and len(ips.get(h["ip"], [])) == 1:
+            n = ips[h["ip"]][0]
+        if n:
+            out[h["id"]] = n
+    return out
+
+
+def host_index():
+    """From the latest sync: each host's id, Qualys asset id, name and IP (to find a machine's host id). Kept per sync."""
+    with _conn_ctx() as c, c.cursor() as cur:
+        last = _meta(cur, "last")
+        if not last:
+            return []
+        if _ev["index"] and _ev["index"][0] == last["syncId"]:
+            return _ev["index"][1]
+        cur.execute("SELECT doc FROM qualys WHERE kind='pkg' AND k LIKE %s ORDER BY k", (last["syncId"] + ":%",))
+        hosts = []
+        for (doc,) in cur.fetchall():
+            for h in json.loads(doc):
+                hosts.append({"id": str(h.get("id") or ""), "a": str(h.get("a") or ""), "n": h.get("n") or h.get("dns") or h.get("nb") or "", "ip": h.get("ip") or ""})
+    _ev["index"] = (last["syncId"], hosts)
+    return hosts
 
 
 def data_stream():

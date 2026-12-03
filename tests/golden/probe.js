@@ -187,6 +187,32 @@
           UI.go('work'); await new Promise(r => setTimeout(r, 300));
           out.eol = bad.length ? bad.join('; ') : `ok (${E.rows.length} machines, ${act.length} to act on, ${nsw} EOL software rows over all teams)`;
         }
+        // v4.60 Qualys evidence: the button, one box per fix with the text, the CSV column; a stand-in answer (no Qualys here)
+        { const bad = [], f0 = window.fetch, name = (UI._inv && UI._inv.name) || StorageService.live()[0].normalizedName;
+          UI.ev = {};
+          await UI.openMachine(name); await new Promise(r => setTimeout(r, 400)); UI.invTab('open');
+          const V = UI._inv; const g = V && V.groups[0];
+          if (!g) bad.push('no open finding on ' + name);
+          else {
+            const q = String((g.qids || [g.qid])[0]);
+            window.fetch = async (u, o) => /api\/q\/evidence/.test(String(u)) ? new Response(JSON.stringify({ at: Date.now(), cached: false, more: false, by: { [V.name]: { host: '1', scan: '', d: { [q]: [{ port: '', proto: '', status: 'ACTIVE', last: '2026-11-26T00:00:00Z', text: 'Version is 1.2.3 <script>', cut: false }] } } } }), { status: 200 }) : f0(u, o);
+            try {
+              const b = document.querySelector('#inv-open button[onclick^="UI.evLoad"]'); if (!b) bad.push('no Qualys evidence button'); else b.click();
+              await new Promise(r => setTimeout(r, 400));
+              const box = document.querySelector('#inv-open details.ev'); if (!box) bad.push('no evidence box');
+              else if (!/Version is 1\.2\.3 <script>/.test(box.querySelector('.evtxt').textContent)) bad.push('text not shown as written');
+              if (document.querySelector('#inv-open details.ev script')) bad.push('evidence text not escaped');
+              const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.invCsv('open'); } finally { UI.download = dl; }
+              if (!/Qualys evidence/.test(got[0] || '') || !/Version is 1\.2\.3/.test(got[0] || '')) bad.push('CSV has no evidence');
+              if (got[0] && got[0].trim().split(/\r?\n/).length - 1 < V.groups.length) bad.push('CSV not every fix');
+            } finally { window.fetch = f0; }
+            window.fetch = async (u, o) => /api\/q\/evidence/.test(String(u)) ? new Response(JSON.stringify({ error: 'The Qualys connection is not set up on this server', kind: 'setup' }), { status: 503 }) : f0(u, o);
+            try { UI.ev = {}; UI.invPaint(); document.querySelector('#inv-open button[onclick^="UI.evLoad"]').click(); await new Promise(r => setTimeout(r, 400));
+              if (!/✖ The Qualys connection is not set up/.test(document.getElementById('inv-open').innerText)) bad.push('no clear message when Qualys is not set up'); } finally { window.fetch = f0; }
+          }
+          UI.ev = {}; UI.go('work'); await new Promise(r => setTimeout(r, 300));
+          out.evidence = bad.length ? bad.join('; ') : 'ok';
+        }
         // v4.58 risk acceptance on the new site: accept one fix on one machine, the server's Work list drops exactly its findings,
         // the Accepted risks page lists it in force; revoke and the numbers come back; a whole-machine one sets riskStatus and back
         { const bad = [], sleep = (ms) => new Promise(r => setTimeout(r, ms));

@@ -36,7 +36,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.59.0"
+VERSION = "4.60.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -1048,6 +1048,58 @@ def q_eol(team: str = "ALL", at: str = ""):
                    "os": bool(re.search("Operating System", t, re.I)), "assets": sorted(assets)})
     sw.sort(key=lambda x: (-len(x["assets"]), x["title"].lower()))
     out = {"at": now, "updating": upd, "team": team, "sw": sw, "hidden": len(acc), "accepted": sorted(acc)}
+    return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+def _ev_match(D, hosts):
+    sfx = (D["org"].get("domainSuffixes") if isinstance(D["org"].get("domainSuffixes"), list) else [".local"])
+    return qualys.match_hosts([r for r in D["register"] if isinstance(r, dict)], hosts, lambda n: work.norm_name(n, sfx))
+
+
+@app.get("/api/q/evidence")
+def q_evidence(request: Request, machine: str = "", qids: str = "", team: str = "ALL", refresh: int = 0):
+    """v4.60 What Qualys found for each open finding (its RESULTS text), asked of Qualys when someone looks: for one machine
+    (every open finding on it) or one fix (its QIDs on every machine of the team). Read-only; kept 4 hours."""
+    if not qualys.configured():
+        return JSONResponse({"error": "The Qualys connection is not set up on this server, so evidence cannot be asked for.", "kind": "setup"}, status_code=503)
+    try:
+        idx = qualys.host_index()
+    except Exception:
+        idx = []
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, base, upd = _q_ctx(cur, "")
+    m = _ev_match(D, idx)
+    want_q = [q for q in re.split(r"[\s,]+", qids) if q.isdigit()][:50]
+    if machine:
+        hids = [h for h, n in m.items() if n == machine]
+        if not hids:
+            return JSONResponse({"error": "This machine is not in the last Qualys sync, so there is no evidence to ask for.", "kind": "nohost"}, status_code=404)
+        args = {"host_ids": hids, "qids": want_q or None}
+    elif want_q:
+        args = {"qids": want_q}
+    else:
+        return JSONResponse({"error": "Say which machine or which QIDs", "kind": "data"}, status_code=400)
+    try:
+        res, at, cached, more = qualys.evidence(refresh=bool(refresh), **args)
+    except qualys.QxError as e:
+        return JSONResponse({"error": str(e), "kind": e.kind}, status_code=503 if e.kind == "setup" else 429 if e.kind == "rate" else 502)
+    team_ok = None if team == "ALL" else {r.get("normalizedName") for r in D["register"] if isinstance(r, dict) and r.get("owner") == team}
+    by = {}
+    for hid, x in res.items():
+        n = m.get(hid)
+        if not n or (team_ok is not None and not machine and n not in team_ok):
+            continue
+        e = by.setdefault(n, {"host": hid, "scan": x["scan"], "d": {}})
+        for q, rows in x["d"].items():
+            e["d"].setdefault(q, []).extend(rows)
+    if not cached:
+        try:
+            with conn_ctx() as c, c.cursor() as cur:
+                audit(cur, current_user(request), "qualys-evidence", machine or ("QID " + ",".join(want_q)))
+        except Exception:
+            pass
+    out = {"at": int(at * 1000), "cached": cached, "more": more, "machine": machine, "qids": want_q, "by": by,
+           "unmatched": sum(1 for h in res if h not in m)}
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 

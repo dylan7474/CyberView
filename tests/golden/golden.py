@@ -338,6 +338,9 @@ async def server(url, update, user, password):
         ec = str(L.get("eolCmp") or "")
         print(f"  {'PASS' if ec.startswith('ok') else 'FAIL'} End of life report: the server's EOL software, tiles, OS releases and machines = the classic page's way from every finding, for every team ({ec})")
         ok &= ec.startswith('ok')
+        evd = str(L.get("evidence") or "")
+        print(f"  {'PASS' if evd == 'ok' else 'FAIL'} Qualys evidence on the machine page: button, one box per fix with the text escaped, CSV column for every fix, clear message without Qualys ({evd})")
+        ok &= evd == 'ok'
         rk = str(L.get("riskAccept") or "")
         print(f"  {'PASS' if rk == 'ok' else 'FAIL'} risk acceptance on the new site: accepting one fix drops exactly its findings on the server, listed in force, no duplicate, revoke brings them back, whole machine sets and resets riskStatus ({rk})")
         ok &= rk == 'ok'

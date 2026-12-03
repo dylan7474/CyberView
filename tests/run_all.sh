@@ -19,6 +19,7 @@ fail=0
 echo "CVE lookup, unit:"
 python3 tests/test_cve.py > /tmp/cv-cve-tests.txt 2>&1 && echo "  PASS $(grep -c '^PASS' /tmp/cv-cve-tests.txt) CVE lookup tests" || { grep -v '^PASS' /tmp/cv-cve-tests.txt; fail=1; }
 python3 tests/test_msrc.py > /tmp/cv-msrc-tests.txt 2>&1 && echo "  PASS $(grep -c '^PASS' /tmp/cv-msrc-tests.txt) Microsoft update tests" || { grep -v '^PASS' /tmp/cv-msrc-tests.txt; fail=1; }
+python3 tests/test_qualys_evidence.py > /tmp/cv-evidence-tests.txt 2>&1 && echo "  PASS $(grep -c '^PASS' /tmp/cv-evidence-tests.txt) Qualys evidence tests" || { grep -v '^PASS' /tmp/cv-evidence-tests.txt; fail=1; }
 python3 tests/golden/golden.py check || fail=1
 [ "${1:-}" = "--no-server" ] && exit $fail
 

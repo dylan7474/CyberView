@@ -165,6 +165,33 @@
           if (/Known exploited only|Overdue only/.test(document.getElementById('page').innerText)) bad.push('old filter bar still there');
           out.workFilters = bad.length ? bad.join('; ') : `ok (${combos.length} filter sets, ${all.rows.length} fixes)`;
         }
+        // v4.57 Tasks: the classic Remediation page's counts (open, overdue, due in 14 days, awaiting scan, verified this month),
+        // the views, the ▾ filters, the CSV and a task page
+        { const bad = [], L = RemediationService.list(), O = L.filter(t => RemediationService.isOpen(t)), month = new Date().toISOString().slice(0, 7);
+          const want = { overdue: O.filter(t => RemediationService.overdue(t)).length, soon: O.filter(t => t.due && EolDates.days(t.due) >= 0 && EolDates.days(t.due) <= 14).length,
+                         awaiting: L.filter(t => t.status === 'Fixed, awaiting scan').length, verified: L.filter(t => t.status === 'Verified' && String(t.closedAt || '').slice(0, 7) === month).length };
+          try { const A = UI.mfAll(); delete A.task; localStorage.removeItem('cyberview.new.mfilter'); UI.mach.f = null; } catch (e) { }
+          UI.task.view = 'all'; UI.task.sel.clear(); UI.view = 'tasks'; await UI.render();
+          const rows = () => document.querySelectorAll('#page tbody tr.click').length;
+          if (rows() !== O.length) bad.push(`opens with ${rows()} rows, ${O.length} open tasks`);
+          const tiles = [...document.querySelectorAll('#page .pcard')].map(b => +b.querySelector('.mono').textContent.replace(/,/g, ''));
+          if (JSON.stringify(tiles) !== JSON.stringify([want.overdue, want.soon, want.awaiting, want.verified])) bad.push(`tiles ${tiles} want ${Object.values(want)}`);
+          UI.taskTile('overdue'); await new Promise(r => setTimeout(r, 300)); await UI.render();
+          if (rows() !== want.overdue) bad.push(`Overdue tile lists ${rows()} of ${want.overdue}`);
+          UI.taskTile('overdue'); await new Promise(r => setTimeout(r, 300)); await UI.render();
+          UI.mfSet('task', 'status', null); await new Promise(r => setTimeout(r, 300)); await UI.render();
+          if (rows() !== L.length) bad.push(`all statuses: ${rows()} of ${L.length}`);
+          if (document.querySelectorAll('#page th .fbtn').length !== 9) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾');
+          { const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.taskCsv(); } finally { UI.download = dl; }
+            const n = got[0] ? got[0].replace(/^\ufeff/, '').trim().split(/\r?\n/).length - 1 : -1; if (n !== L.length) bad.push(`CSV ${n} of ${L.length}`); }
+          const tm = L[0] && L[0].team; if (tm) { UI.team = tm; UI.task.view = 'team'; await UI.render(); if (rows() !== L.filter(t => t.team === tm).length) bad.push(`${tm}'s view ${rows()}`); UI.team = 'ALL'; UI.task.view = 'all'; }
+          if (L[0]) { await UI.openTask(L[0].id); const pt = document.getElementById('page').innerText, pr = RemediationService.progress(L[0]);
+            if (!location.hash.startsWith('#task/') || !new RegExp('Machines \\(' + pr.total + '\\)').test(pt)) bad.push('task page: ' + pt.slice(0, 120));
+            if (UI.canEdit && document.querySelectorAll('#page .tk-state').length + document.querySelectorAll('#page td .small').length < 1) bad.push('no machine states'); }
+          UI.mfClear('task'); try { localStorage.removeItem('cyberview.new.mfilter'); UI.mach.f = null; } catch (e) { }
+          UI.go('work'); await new Promise(r => setTimeout(r, 300));
+          out.tasks = bad.length ? bad.join('; ') : `ok (${L.length} tasks, ${O.length} open, tiles ${Object.values(want).join('/')})`;
+        }
         // the panels and the CSV, from the server
         const w = await UI.qWork({ shown: 3 });
         const key = w.rows[0] && w.rows[0].key;

@@ -148,7 +148,11 @@
         const w = await UI.qWork({ shown: 3 });
         const key = w.rows[0] && w.rows[0].key;
         if (key) {
+            try { localStorage.removeItem('cyberview.new.fixtab'); } catch (e) { } UI.fixTab = 'mach';
             await UI.openFix(key);
+            // v4.54.1: the page opens on the Machines tab, every machine listed (up to 300) with ✎
+            const machShown = document.querySelector('#page [data-fpanel="mach"]:not([hidden])') ? document.querySelectorAll('#page [data-fpanel="mach"] tbody tr').length : -1;
+            UI.fixTabGo('how');
             const ft = document.getElementById('page').innerText;
             // v4.52: a full page (not a pop-out): the answer on top, three tabs, What to do on the first; CSV = every machine
             const fp = document.querySelector('#page .fullpage'), tabsN = document.querySelectorAll('#page [data-ftab]').length, ans = document.querySelector('#page .answer .big');
@@ -160,6 +164,8 @@
               const n = got[0] ? got[0].replace(/^\ufeff/, '').trim().split(/\r?\n/).length - 1 : -1;
               if (n !== UI._fixCtx.rows.length || new Set(UI._fixCtx.rows.map(r => r.x.d.asset)).size !== w.rows[0].machines.size) fixBad.push(`CSV ${n} of ${UI._fixCtx.rows.length}`); }
             UI.fixTabGo('mach'); if (document.querySelectorAll('#page [data-fpanel="mach"] tbody .pen').length !== Math.min(UI._fixCtx.rows.length, 300) && UI.canEdit) fixBad.push('✎ missing on Machines tab'); UI.fixTabGo('how');
+            if (machShown !== Math.min(UI._fixCtx.rows.length, 300)) fixBad.push(`opens with ${machShown} machines listed, not ${Math.min(UI._fixCtx.rows.length, 300)}`);
+            UI.fixTabGo('mach');
             out.fix = /Could not show/.test(ft) ? 'error: ' + ft.slice(0, 200) : fixBad.length ? fixBad.join(', ') : /What to do/.test(ft) ? 'ok' : 'no steps';
             out.fixAutomox = /Automox will install|Unblock Automox|Fix by hand|Already installed/.test(ft) ? 'automox steps' : 'no automox steps';
             // exports must be the full set, never just what the panel shows: the Machine list = every machine of the fix

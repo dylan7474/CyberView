@@ -29,6 +29,8 @@ from datetime import datetime, timezone
 
 BASE = os.environ.get("INSIGHTS_BASE_URL", "https://console.redhat.com").strip().rstrip("/")
 SSO = os.environ.get("INSIGHTS_SSO_URL", "https://sso.redhat.com/auth/realms/redhat-external/protocol/openid-connect/token").strip()
+PAGE = 100            # the most the Vulnerability API gives in one page (it answers 400 above that)
+MAX_CVES = 10000      # CVEs with a fix kept per system (the largest seen: 3,284)
 OFFLINE = os.environ.get("INSIGHTS_OFFLINE_TOKEN", "").strip()
 CLIENT_ID = os.environ.get("INSIGHTS_CLIENT_ID", "").strip()
 CLIENT_SECRET = os.environ.get("INSIGHTS_CLIENT_SECRET", "").strip()
@@ -80,12 +82,12 @@ def _token(renew=False):
     with _tok_lock:
         if _tok["access"] and not renew and time.time() - _tok["at"] < 600:
             return _tok["access"]
-        if OFFLINE:
-            form = {"grant_type": "refresh_token", "client_id": "rhsm-api", "refresh_token": OFFLINE}
-        elif CLIENT_ID and CLIENT_SECRET:
+        if CLIENT_ID and CLIENT_SECRET:          # a service account wins over an offline token (it does not expire when unused)
             form = {"grant_type": "client_credentials", "client_id": CLIENT_ID, "client_secret": CLIENT_SECRET, "scope": "api.console"}
+        elif OFFLINE:
+            form = {"grant_type": "refresh_token", "client_id": "rhsm-api", "refresh_token": OFFLINE}
         else:
-            raise RhError("setup", "Red Hat Insights is not set up on this server (no INSIGHTS_OFFLINE_TOKEN). Run ./deploy.sh insights token")
+            raise RhError("setup", "Red Hat Insights is not set up on this server (no INSIGHTS_CLIENT_ID + INSIGHTS_CLIENT_SECRET, or INSIGHTS_OFFLINE_TOKEN). Run ./deploy.sh insights token")
         req = urllib.request.Request(SSO, data=urllib.parse.urlencode(form).encode(), headers={"Content-Type": "application/x-www-form-urlencoded"})
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
@@ -219,7 +221,7 @@ def status():
 
 def start(user):
     if not configured():
-        raise RhError("setup", "Red Hat Insights is not set up on this server (no INSIGHTS_OFFLINE_TOKEN). Run ./deploy.sh insights token")
+        raise RhError("setup", "Red Hat Insights is not set up on this server (no INSIGHTS_CLIENT_ID + INSIGHTS_CLIENT_SECRET, or INSIGHTS_OFFLINE_TOKEN). Run ./deploy.sh insights token")
     if not _job_lock.acquire(blocking=False):
         return False
     _job.clear()
@@ -266,7 +268,7 @@ def fetch_all():
     vuln, off = {}, 0
     try:
         while True:
-            j = get("/api/vulnerability/v1/systems", {"limit": 1000, "offset": off}) or {}
+            j = get("/api/vulnerability/v1/systems", {"limit": PAGE, "offset": off}) or {}
             rows = _rows(j)
             for s in rows:
                 a = s.get("attributes") or {}
@@ -290,8 +292,17 @@ def fetch_all():
         if hid in patch:
             x["adv"] = [norm_advisory(a) for a in _rows(get(f"/api/patch/v3/export/systems/{hid}/advisories"))][:3000]
         if hid in vuln and not vuln[hid]["optOut"]:
-            j = get(f"/api/vulnerability/v1/systems/{hid}/cves", {"limit": 20000, "show_advisories": "true"}) or {}
-            x["cves"] = [norm_cve(c) for c in _rows(j)][:20000]
+            # only the CVEs Red Hat has a fix (advisory) for: a system can list 12,000 CVEs, most with no fix at all, and
+            # the API gives 100 a page. The total, fix or not, is kept in vuln.cves (from the systems list).
+            rows, o = [], 0
+            while True:
+                j = get(f"/api/vulnerability/v1/systems/{hid}/cves", {"limit": PAGE, "offset": o, "advisory_available": "true", "show_advisories": "true"}) or {}
+                got = _rows(j)
+                rows += got
+                o += len(got)
+                if not got or o >= int((j.get("meta") or {}).get("total_items") or 0) or o >= MAX_CVES:
+                    break
+            x["cves"] = [norm_cve(c) for c in rows][:MAX_CVES]
         with lock:
             done[0] += 1
             _phase("Advisories and CVEs per system", done[0], len(ids))
@@ -449,7 +460,7 @@ def compare(qualys_cves, s):
 # ------------------------------------------------------------------ command line
 
 def _cli_test():
-    print("signing in to Red Hat ...", "offline token" if OFFLINE else "service account" if configured() else "NOT SET UP")
+    print("signing in to Red Hat ...", "service account" if CLIENT_ID and CLIENT_SECRET else "offline token" if OFFLINE else "NOT SET UP")
     _token()
     print("signed in; access token received (not shown)")
     j = get("/api/inventory/v1/hosts", {"per_page": 1}) or {}

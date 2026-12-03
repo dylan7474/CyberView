@@ -378,7 +378,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.63.0"></script>
+<script src="app.js?v=4.63.1"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -1791,7 +1791,8 @@ const UI = {
     },
     async vRhel() {
         const head = this.reportTabs('rhel') + this.head(0, 'Reports · Red Hat Insights', `${this.team === 'ALL' ? 'Estate' : esc(this.team) + ' team'} RHEL machines in Red Hat Insights`, 'Is every RHEL machine registered and checking in, which Red Hat advisories are waiting, and where Qualys and Insights disagree about the CVEs.');
-        if (!(this.data && this.data.lean) || !(await this.rhOn())) return head + '<div class="card pad"><p class="small t2" style="margin:0">Red Hat Insights is not set up on this server. An administrator runs <code>./deploy.sh insights token</code> on the server.</p></div>';
+        const D0 = await this.load();          // the data first: opened straight from a link, it is not loaded yet
+        if (!(D0 && D0.lean) || !(await this.rhOn())) return head + '<div class="card pad"><p class="small t2" style="margin:0">Red Hat Insights is not set up on this server. An administrator adds a Red Hat service account (<code>INSIGHTS_CLIENT_ID</code> and <code>INSIGHTS_CLIENT_SECRET</code> in <code>.env</code>) or runs <code>./deploy.sh insights token</code> on the server.</p></div>';
         const j = await this.qGet('api/q/insights?' + new URLSearchParams({ team: this.team }));
         if (!j) return head + '<div class="card pad"><p class="small">✖ Could not read the Insights answer. Try again.</p></div>';
         if (!j.last) return head + `<div class="card pad"><p class="small t2" style="margin:0">No Insights sync yet.${this.canEdit ? ' Start one in Setup › Data › Red Hat Insights.' : ''}</p></div>`;
@@ -1810,7 +1811,7 @@ const UI = {
         const un = j.unmatched || [];
         return head + `<p class="tiny muted">From the Insights sync of ${esc(String(j.last.at).slice(0, 16).replace('T', ' '))} UTC: ${fmtNum(j.systems)} systems in Insights. RHEL machines are found by their OS in the register, or because Insights knows them. Risk-accepted machines are included.</p>
             <div class="grid g3 mb">${tile('checkin', ['✖ Not registered in Insights'], '✖ Not in Insights', n(x => !x.in), 'RHEL machines Insights does not know')}${tile('checkin', ['⚠ Not checked in for over 7 days'], '⚠ Not checking in', n(x => x.in && !x.ok), 'no check-in for over 7 days')}${tile('adv', ['Critical or important waiting'], '◐ Critical or important advisories', n(x => x.rhsaCrit > 0), 'machines with one waiting')}
-                ${tile('reboot', ['⟲ Reboot needed'], '⟲ Reboot needed', n(x => x.reboot), 'after installing an advisory')}${tile('agree', ['Qualys reports more', 'Both have extra CVEs'], 'Q Qualys reports more', n(x => x.in && x.qOnly > 0), 'CVEs Insights says do not apply: possible false positives')}${tile('agree', ['Insights reports more', 'Both have extra CVEs'], 'R Insights reports more', n(x => x.in && x.iOnly > 0), 'CVEs Qualys has not reported: scan gaps')}</div>
+                ${tile('reboot', ['⟲ Reboot needed'], '⟲ Reboot needed', n(x => x.reboot), 'after installing an advisory')}${tile('agree', ['Qualys reports more', 'Both have extra CVEs'], 'Q Qualys reports more', n(x => x.in && x.qOnly > 0), 'CVEs with no Red Hat fix listed in Insights: not affected, no fix yet, or a Qualys false positive')}${tile('agree', ['Insights reports more', 'Both have extra CVEs'], 'R Insights reports more', n(x => x.in && x.iOnly > 0), 'CVEs Qualys has not reported: scan gaps')}</div>
             <div class="card"><div class="pad row between"><h2 style="margin:0">RHEL machines: ${fmtNum(list.length)} of ${fmtNum(all.length)}</h2><span class="row no-print"><button class="btn sm" onclick="UI.rhCsv()" ${list.length ? '' : 'disabled'}>${ic('b-download-simple')} CSV</button></span></div>
                 ${chips ? `<div class="fchips no-print">${chips}<button class="linkbtn small" onclick="UI.mfClear('rhel')">Clear all filters</button></div>` : ''}
                 <div class="scroll"><table class="tbl"><thead><tr>${this.HCOLS.map(th).join('')}</tr></thead><tbody>${shown.map(row).join('') || `<tr><td colspan="7" class="empty">${all.length ? 'No machine matches these filters.' : 'No RHEL machine in this team.'}</td></tr>`}</tbody></table></div>
@@ -2907,7 +2908,7 @@ const UI = {
         else if (kind === 'fixed') rows = [['No longer found after', 'QID', 'Fix', 'Severity', 'Port', 'First found', 'CVEs'], ...V.fixed.map(f => [String(f.last).slice(0, 10), f.qid, plain(f.title), f.sev, f.port, String(f.first).slice(0, 10), (f.cves || []).join(' ')])];
         else if (kind === 'rh') { const H = V.rh || {}, cmp = H.compare || { both: [], qOnly: [], iOnly: [] };
             rows = [['Kind', 'ID', 'Type', 'Severity', 'Reboot', 'CVEs', 'Synopsis or note'], ...(H.adv || []).map(a => ['Advisory', a.id, a.type, a.sev, a.reboot ? 'yes' : '', a.cves, a.syn]),
-                ...cmp.both.map(c => ['CVE', c, '', '', '', '', 'Qualys and Insights']), ...cmp.qOnly.map(c => ['CVE', c, '', '', '', '', 'Qualys only (Insights: not affected or not evaluated)']),
+                ...cmp.both.map(c => ['CVE', c, '', '', '', '', 'Qualys and Insights']), ...cmp.qOnly.map(c => ['CVE', c, '', '', '', '', 'Qualys only (Insights lists no Red Hat fix for it: not affected, no fix yet, or not evaluated)']),
                 ...cmp.iOnly.map(c => { const x = (H.cves || []).find(y => y.id === c) || {}; return ['CVE', c, '', x.impact || '', '', '', 'Insights only (Qualys has not reported it)' + (x.adv && x.adv.length ? ': ' + x.adv.join(' ') : '')]; })]; }
         else rows = [['Patch', 'Version', 'Severity', 'CVEs', 'Known exploited', 'Reboot', 'Ignored', 'Deferred to'], ...V.pend.map(x => [x.n, x.v, x.sev, typeof x.cves === 'number' ? x.cves : (x.cves || []).length, x.kev ? 'yes' : '', x.reboot ? 'yes' : '', x.ignored ? 'yes' : '', x.deferred || ''])];
         this.download(`machine-${nm}-${kind === 'open' ? 'open-findings' : kind === 'fixed' ? 'fixed' : kind === 'rh' ? 'red-hat-insights' : 'automox-patches'}.csv`, this.csvText(rows), 'text/csv');
@@ -2965,7 +2966,7 @@ const UI = {
                 <div><span>Last package upload</span><b>${dd(S.patch && S.patch.upload)}</b></div><div><span>Security advisories</span><b>${fmtNum(R.rhsa)}${R.rhsaCrit ? ` (${fmtNum(R.rhsaCrit)} critical or important)` : ''}</b></div><div><span>Reboot needed</span><b>${R.reboot ? '⟲ yes, after updating' : '– no'}</b></div></div>
                 <p class="tiny muted" style="margin:6px 0 0">From the Insights sync of ${dd(rh.last.at)} UTC.</p></div>
             <h3 class="mt">Qualys and Insights compared (open CVEs)</h3>
-            <div class="grid g3 mb">${box('= Both report', C.both, 'agreed', 'ok')}${box('Q Qualys only', C.qOnly, 'Insights says not affected or has not evaluated it: a possible Qualys false positive, or Insights is out of date')}${box('R Insights only', C.iOnly, 'Qualys has not reported it: a scan gap, or Qualys has no check for it yet')}</div>
+            <div class="grid g3 mb">${box('= Both report', C.both, 'agreed', 'ok')}${box('Q Qualys only', C.qOnly, 'Insights has no Red Hat fix listed for it on this machine: not affected, no fix released yet, or not evaluated (only CVEs with a Red Hat fix are fetched)')}${box('R Insights only', C.iOnly, 'Qualys has not reported it: a scan gap, or Qualys has no check for it yet')}</div>
             <div class="card"><div class="pad row between"><h2 style="margin:0">Advisories to install (${fmtNum(adv.length)})</h2>${sec.length ? `<button class="btn sm no-print" onclick="UI.copyText(${esc(JSON.stringify('dnf update -y ' + sec.map(x => '--advisory=' + x).join(' ')))})" title="RHEL 8 and 9 (yum on RHEL 7)">Copy dnf command for the ${fmtNum(sec.length)} security advisories</button>` : ''}</div>
             <div class="scroll"><table class="tbl"><thead><tr><th>Advisory</th><th>Type</th><th>Severity</th><th>Reboot</th><th style="text-align:right">CVEs</th><th>Released</th></tr></thead><tbody>
             ${adv.map(a => `<tr><td><strong>${esc(a.id)}</strong><div class="tiny muted">${esc(a.syn || '')}</div></td><td class="small">${esc(a.type || '–')}</td><td class="small">${esc(a.sev || '–')}</td><td class="small">${a.reboot ? '⟲ needed' : '–'}</td><td class="mono" style="text-align:right">${fmtNum(a.cves)}</td><td class="small nowrap">${esc(a.date || '–')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Nothing to install. ✓</td></tr>'}

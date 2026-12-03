@@ -378,7 +378,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.62.0"></script>
+<script src="app.js?v=4.63.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -567,7 +567,7 @@ class PriorityModel {
 // ------------------------------------------------------------------ the page
 const insights = { isRhel: (os) => /red\s*hat|\brhel\b/i.test(String(os || '')) };
 const UI = {
-    view: 'work', arg: '', _hist: [], _skipHash: null, fixTab: (() => { try { return localStorage.getItem('cyberview.new.fixtab') || 'mach'; } catch (e) { return 'mach'; } })(), team: 'ALL', M: null, saved: null, data: null, stale: false, seq: 0,
+    view: 'work', arg: '', _hist: [], _skipHash: null, taskTab: (() => { try { return localStorage.getItem('cyberview.new.tasktab') || 'mach'; } catch (e) { return 'mach'; } })(), fixTab: (() => { try { return localStorage.getItem('cyberview.new.fixtab') || 'mach'; } catch (e) { return 'mach'; } })(), team: 'ALL', M: null, saved: null, data: null, stale: false, seq: 0,
     work: { p: 'ALL', kev: false, overdue: false, q: '', shown: 40, open: new Set(), fam: true },
     mach: { tab: 'needs', quick: 'all', q: '', seen: 'ALL', sel: new Set(), qsel: new Set(), f: null, shown: 150 },
     get canEdit() { const me = StorageService.me; return !(me && me.role === 'viewer'); },
@@ -793,6 +793,8 @@ const UI = {
             el.innerHTML = (this.SETUP.includes(this.view) ? this.setupTabs() : '') + html;
             if (this.view === 'model') this.paintModel();
             if (this.view === 'machine') this.invPaint();
+            if (this.view === 'task' && this._fixCtx && this._fixCtx.task) { const { q, list } = this._fixCtx; app.inspRedHat(q, list).catch(() => { }); this.msrcFill().catch(e => console.warn('[msrc]', e)); this.rhFill().catch(e => console.warn('[insights]', e)); }
+            if (this.view === 'task') this.taskEvPoll();
             if (this.view === 'fix' && this._fixCtx) { const { q, list } = this._fixCtx; app.inspRedHat(q, list).catch(() => { }); this.msrcFill().catch(e => console.warn('[msrc]', e)); this.rhFill().catch(e => console.warn('[insights]', e)); }
             this.paintFoot();
             this.bindCharts(el);
@@ -2143,9 +2145,19 @@ const UI = {
         const mvBar = `<div class="seg" role="group" aria-label="Which machines">${Object.entries(MV).map(([k, [l, fn]]) => `<button aria-pressed="${mv === k}" onclick="UI.taskMv='${k}'; UI.render()">${l} <span class="mono">${fmtNum(live0.filter(fn).length)}</span></button>`).join('')}</div>`;
         const stWord = (a) => a.state === 'verified' ? '✓ verified by a scan' : a.state === 'fixed' ? '◕ fixed, awaiting scan' : a.state === 'excluded' ? '✕ left out' : a.state === 'moved' ? '→ moved to ' + (a.movedTo || 'another task') : '○ open';
         const stCell = (a, i) => can && !['moved', 'verified'].includes(a.state) ? `<select class="in tk-state" data-i="${i}" aria-label="State of ${esc(a.name)}">${[['open', '○ open'], ['fixed', '◕ fixed (awaiting scan)'], ['excluded', '✕ left out']].map(([v, l]) => `<option value="${v}" ${a.state === v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : `<span class="small">${esc(stWord(a))}</span>`;
-        const src = t.source || {}, fixLink = src.kind === 'qid' && src.key && !/^machine:/.test(src.label || '') ? `<button class="btn sm" onclick="UI.openFix(${esc(JSON.stringify(String(src.key)))})">How to fix ${ic('b-arrow-right')}</button>` : src.kind === 'cve' ? `<button class="btn sm" onclick="UI.cve.q=${esc(JSON.stringify(String(src.key)))}; UI.go('cve')">The CVE page ${ic('b-arrow-right')}</button>` : '';
+        const src = t.source || {}, fixLink = src.kind === 'qid' && src.key && !/^machine:/.test(src.label || '') ? `<button class="btn sm" onclick="UI.openFix(${esc(JSON.stringify(String(src.key)))})">The fix page ${ic('b-arrow-right')}</button>` : src.kind === 'cve' ? `<button class="btn sm" onclick="UI.cve.q=${esc(JSON.stringify(String(src.key)))}; UI.go('cve')">The CVE page ${ic('b-arrow-right')}</button>` : '';
         const field = (id, label, html) => `<div><label for="${id}">${label}</label>${html}</div>`;
         const dis = can ? '' : 'disabled';
+        // v4.63 everything the fix page shows, for the task's machines still to fix, and the Qualys evidence kept with the task
+        const todoSet = new Set(live0.filter(MV.todo[1]).map(([a]) => a.name)), K = await this.taskFixes(t, todoSet);
+        const F = K.cur, ev = await this.taskEv(t);
+        const fr = new Map(); if (F) F.rows.forEach(r => { if (!fr.has(r.x.d.asset)) fr.set(r.x.d.asset, r); });
+        const evOf = (name) => { const m = ev && ev.evidence && ev.evidence.machines ? ev.evidence.machines[name] : null; if (!ev || !ev.evidence || !ev.evidence.machines) return null; if (!m) return [];
+            return Object.entries(m.d || {}).map(([qid, rows]) => ({ qid, rows, scan: m.scan })); };
+        const evCol = !!(ev && ev.evidence && ev.evidence.machines && Object.keys(ev.evidence.machines).length);
+        const TT = ['mach', 'how', 'bg', 'talk'].includes(this.taskTab) ? this.taskTab : 'mach';
+        const ttabs = [['mach', `${ic('d-cpu')} Machines (${fmtNum(live0.length)})`], ['how', ic('b-list-checks') + ' How to fix'], ['bg', `${ic('b-info')} Background`], ['talk', `${ic('b-chat-circle-text')} Comments and history (${fmtNum((t.comments || []).length + hist.length)})`]];
+        const fixPick = K.list.length > 1 ? `<div class="row mb" role="group" aria-label="Which fix"><span class="small t2">This task covers ${fmtNum(K.list.length)} fixes${K.more ? ' (the first ' + fmtNum(K.list.length) + ')' : ''}:</span>${K.list.map((f, i) => `<button class="btn sm ${i === K.i ? 'primary' : ''}" aria-pressed="${i === K.i}" onclick="UI.taskFixI=${i}; UI.render()">${esc(plain(f.title || 'QID ' + f.qid)).slice(0, 60)}</button>`).join('')}</div>` : '';
         return `<div class="fullpage">` + this.dHead('b-list-checks', 1, `Task ${esc(t.id)} · ${esc(t.team || 'Unknown')}`, esc(t.title || ''),
                 `<div style="margin-top:4px">${this.taskStatus(t.status)} ${t.reopened ? '<span class="chip hot">↺ reopened: found again after it was verified</span>' : ''} <span class="tiny muted">${esc(RemediationService.prioLabel(t))} · ${fmtNum(p.done)} of ${fmtNum(p.total)} machines fixed · made ${esc(String(t.createdAt || '').slice(0, 10))}${t.createdBy ? ' by ' + esc(t.createdBy) : ''}${src.label ? ' · ' + esc(src.label) : ''}</span></div>`, fixLink)
             + `<div class="card pad"><h2>Details</h2><div class="form-grid">
@@ -2156,17 +2168,120 @@ const UI = {
                 ${field('tk-team', 'Team', `<select id="tk-team" class="in" ${dis}>${[...new Set([...OrgSettings.teams(), t.team || 'Unknown'])].map(x => `<option ${x === (t.team || 'Unknown') ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`)}
                 ${field('tk-ticket', 'Change / ticket ref', `<input id="tk-ticket" class="in" maxlength="120" value="${esc(t.ticket || '')}" ${dis}>`)}
             </div></div>
-            <div class="card"><div class="pad row between"><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(live0.length)})</h2>${mvBar}<span class="row">${can ? `<span class="small">Ticked: <button class="linkbtn" onclick="UI.tkSet('fixed')">mark fixed</button> · <button class="linkbtn" onclick="UI.tkSet('open')">mark open</button></span>` : ''}<button class="btn sm" onclick="UI.taskMachCsv()">${ic('b-download-simple')} CSV</button></span></div>
-                <div class="scroll"><table class="tbl"><thead><tr>${can ? `<th style="width:1%"><input type="checkbox" aria-label="Tick every machine" onchange="document.querySelectorAll('.tk-pick').forEach(c => c.checked = this.checked)"></th>` : ''}<th>Machine</th><th>Team now</th><th>State</th><th>Changed</th></tr></thead><tbody>
-                ${live.map(([a, i]) => { const r = reg.get(a.name) || {}; return `<tr class="click" data-n="${esc(a.name)}" onclick="UI.openMachine(this.dataset.n)">${can ? `<td onclick="event.stopPropagation()">${['moved', 'verified'].includes(a.state) ? '' : `<input type="checkbox" class="tk-pick" data-i="${i}" aria-label="Tick ${esc(a.name)}">`}</td>` : ''}<td><span class="machine">${esc(r.originalName || a.name)}</span>${this.pen(a.name)}</td><td class="small">${esc(r.owner || 'Unknown')}</td><td onclick="event.stopPropagation()">${stCell(a, i)}</td><td class="tiny t2">${a.at ? esc(String(a.at).slice(0, 10)) + (a.by ? ' · ' + esc(a.by) : '') : ''}${a.note ? '<div>' + esc(a.note) + '</div>' : ''}</td></tr>`; }).join('') || `<tr><td colspan="5" class="empty">${live0.length ? 'None in this view.' : 'No machines.'}</td></tr>`}
+            ` + this.taskTabs(TT, ttabs, {
+                mach: `            <div class="card"><div class="pad row between"><div><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(live0.length)})</h2>${this.taskEvBar(t, ev)}</div>${mvBar}<span class="row">${can ? `<span class="small">Ticked: <button class="linkbtn" onclick="UI.tkSet('fixed')">mark fixed</button> · <button class="linkbtn" onclick="UI.tkSet('open')">mark open</button></span>` : ''}<button class="btn sm" onclick="UI.taskMachCsv()">${ic('b-download-simple')} CSV</button></span></div>
+                <div class="scroll"><table class="tbl"><thead><tr>${can ? `<th style="width:1%"><input type="checkbox" aria-label="Tick every machine" onchange="document.querySelectorAll('.tk-pick').forEach(c => c.checked = this.checked)"></th>` : ''}<th>Machine</th><th>Team now</th><th>State</th>${F ? '<th>Priority</th><th>Automox</th>' : ''}${F && F.rhCol ? '<th>Red Hat advisory</th>' : ''}${evCol ? '<th>Qualys evidence</th>' : ''}<th>Changed</th></tr></thead><tbody>
+                ${live.map(([a, i]) => { const r = reg.get(a.name) || {}; return `<tr class="click" data-n="${esc(a.name)}" onclick="UI.openMachine(this.dataset.n)">${can ? `<td onclick="event.stopPropagation()">${['moved', 'verified'].includes(a.state) ? '' : `<input type="checkbox" class="tk-pick" data-i="${i}" aria-label="Tick ${esc(a.name)}">`}</td>` : ''}<td><span class="machine">${esc(r.originalName || a.name)}</span>${this.pen(a.name)}</td><td class="small">${esc(r.owner || 'Unknown')}</td><td onclick="event.stopPropagation()">${stCell(a, i)}</td>${F ? this.taskFixCells(fr.get(a.name), F, r) : ''}${evCol ? `<td>${this.evHTML(evOf(a.name), true)}</td>` : ''}<td class="tiny t2">${a.at ? esc(String(a.at).slice(0, 10)) + (a.by ? ' · ' + esc(a.by) : '') : ''}${a.note ? '<div>' + esc(a.note) + '</div>' : ''}</td></tr>`; }).join('') || `<tr><td colspan="5" class="empty">${live0.length ? 'None in this view.' : 'No machines.'}</td></tr>`}
                 </tbody></table></div>
                 ${gone.length ? `<p class="pad tiny muted" style="margin:0">${fmtNum(gone.length)} machine${gone.length === 1 ? '' : 's'} no longer counted (retired, or now in another team): ${esc(gone.map(a => a.name).slice(0, 20).join(', '))}${gone.length > 20 ? '…' : ''}</p>` : ''}</div>
-            ${can ? `<div class="row mb"><button class="btn primary" onclick="UI.taskSave(this)">${ic('b-floppy-disk')} Save changes</button><span id="tk-msg" class="small"></span></div>` : ''}
-            <div class="grid g2"><div class="card pad"><h2>${ic('b-chat-circle-text')} Comments (${fmtNum((t.comments || []).length)})</h2>
+`,
+                how: fixPick + this.taskHow(t, F, K),
+                bg: fixPick + this.taskBg(t, F, K),
+                talk: `            <div class="grid g2"><div class="card pad"><h2>${ic('b-chat-circle-text')} Comments (${fmtNum((t.comments || []).length)})</h2>
                 ${(t.comments || []).slice().reverse().map(c => `<div class="note-item">${esc(c.text)}<div class="by">${esc(c.by || 'someone')} · ${esc(String(c.at || '').slice(0, 16).replace('T', ' '))}</div></div>`).join('') || '<p class="small muted" style="margin:0">No comments yet.</p>'}
                 ${can ? `<textarea id="tk-comment" class="in mt" maxlength="4000" placeholder="Add a comment"></textarea><div class="row" style="margin-top:6px"><button class="btn sm primary" onclick="UI.taskComment(this)">Add comment</button></div>` : ''}</div>
             <div class="card pad"><h2>${ic('b-clock')} History (${fmtNum(hist.length)})</h2>
-                ${hist.map(h => `<div class="note-item small"><strong>${esc(h.action || '')}</strong> ${h.changes && typeof h.changes === 'object' ? Object.entries(h.changes).filter(([k]) => !['rev', 'updatedAt', 'updatedBy'].includes(k)).map(([k, v]) => `${esc(k)}${v && typeof v === 'object' && ('from' in v || 'to' in v) ? ': ' + esc(String(v.from ?? '–')).slice(0, 60) + ' → ' + esc(String(v.to ?? '–')).slice(0, 60) : ''}`).join(' · ') : ''}<div class="by">${esc(h.user || '')} · ${esc(String(h.at).slice(0, 16).replace('T', ' '))}</div></div>`).join('') || `<p class="small muted" style="margin:0">${StorageService.mode === 'server' ? 'No changes recorded.' : 'History needs the CyberView server.'}</p>`}</div></div></div>`;
+                ${hist.map(h => `<div class="note-item small"><strong>${esc(h.action || '')}</strong> ${h.changes && typeof h.changes === 'object' ? Object.entries(h.changes).filter(([k]) => !['rev', 'updatedAt', 'updatedBy'].includes(k)).map(([k, v]) => `${esc(k)}${v && typeof v === 'object' && ('from' in v || 'to' in v) ? ': ' + esc(String(v.from ?? '–')).slice(0, 60) + ' → ' + esc(String(v.to ?? '–')).slice(0, 60) : ''}`).join(' · ') : ''}<div class="by">${esc(h.user || '')} · ${esc(String(h.at).slice(0, 16).replace('T', ' '))}</div></div>`).join('') || `<p class="small muted" style="margin:0">${StorageService.mode === 'server' ? 'No changes recorded.' : 'History needs the CyberView server.'}</p>`}</div></div>` }, `            ${can ? `<div class="row mb"><button class="btn primary" onclick="UI.taskSave(this)">${ic('b-floppy-disk')} Save changes</button><span id="tk-msg" class="small"></span></div>` : ''}
+`);
+    },
+    // ---------- v4.63 the task page shows everything the fix page does (for its machines still to fix) ----------
+    taskTabs(TT, tabs, P, save) {
+        return save + `<div class="row mb" role="tablist" aria-label="Task">${tabs.map(([id, l]) => `<button class="btn ${TT === id ? 'primary' : ''}" role="tab" data-ttab="${id}" aria-selected="${TT === id}" onclick="UI.taskTabGo('${id}')">${l}</button>`).join('')}</div>`
+            + Object.entries(P).map(([id, html]) => `<div data-tpanel="${id}" ${TT === id ? '' : 'hidden'}>${html}</div>`).join('') + '</div>';
+    },
+    taskTabGo(t) {
+        this.taskTab = t; try { localStorage.setItem('cyberview.new.tasktab', t); } catch (e) { }
+        document.querySelectorAll('[data-ttab]').forEach(el => { const on = el.dataset.ttab === t; el.classList.toggle('primary', on); el.setAttribute('aria-selected', on); });
+        document.querySelectorAll('[data-tpanel]').forEach(el => { el.hidden = el.dataset.tpanel !== t; });
+    },
+    taskQids(t) { const s = t.source || {}; const q = (s.qids || []).map(String).filter(x => /^\d+$/.test(x)); return [...new Set(q.length ? q : s.kind === 'qid' && /^\d+$/.test(String(s.key || '')) ? [String(s.key)] : [])]; },
+    // the fixes a task covers (its QIDs grouped as the Work list groups them), each as the fix page builds it, for the machines still to fix
+    async taskFixes(t, todo) {
+        const qids = this.taskQids(t), ck = [t.id, t.rev, this.saved.preset, [...todo].sort().join(',')].join('|');
+        let C = this._tkFix && this._tkFix.ck === ck && Date.now() - this._tkFix.at < 120000 ? this._tkFix : null;
+        if (!C) {
+            const list = [], tried = new Set(); let more = false;
+            const src = t.source || {}, keys = [...new Set([...(src.kind === 'qid' && src.key && !/^machine:/.test(src.label || '') ? [String(src.key)] : []), ...qids])];
+            if (todo.size) for (const k of keys) {
+                if (list.some(f => (f.g.qids || [f.g.qid]).map(String).includes(k))) continue;
+                if (tried.size >= 8) { more = true; break; }
+                tried.add(k);
+                const f = await this.fixHTML(k, { embed: true, only: todo, team: 'ALL' }).catch(() => null);
+                if (f && !list.some(x => x.g.key === f.g.key)) list.push({ ...f, ctx: this._fixCtx, title: f.g.family ? f.g.title : f.g.title, qid: f.rep.qid });
+            }
+            C = this._tkFix = { ck, at: Date.now(), list, more };
+        }
+        const i = Math.min(Math.max(0, +this.taskFixI || 0), Math.max(0, C.list.length - 1)), cur = C.list[i] || null;
+        this._fixCtx = cur ? { ...cur.ctx, task: t.id } : null;
+        return { list: C.list, more: C.more, i, cur };
+    },
+    // a machine's Priority, Automox (and Red Hat) cells for the fix shown
+    taskFixCells(row, F, r) {
+        if (!row) return `<td class="tiny muted" colspan="${F.rhCol ? 3 : 2}">– no open finding for this fix</td>`;
+        const { x, a } = row, day = F.day;
+        const st = !a ? '<span class="muted">–</span>' : `<strong>${{ will: '⟳ will install', later: `${ic('b-clock')} later`, blocked: '⚠ blocked', manual: ic('b-hand') + ' by hand', done: '✓ installed' }[a.b] || esc(a.b)}</strong>${a.when ? ' · ' + esc(day(a.when)) : ''}<div class="tiny muted">${esc(a.why || '')}${a.pkgs.length ? ' · ' + esc(a.pkgs.slice(0, 2).join(', ')) : ''}</div>`;
+        return `<td>${this.pBadge(x.e.p, x.e.word)}<div class="tiny">${this.dueTxt(x.e.due)}</div>${this.recChip(x.rec || x.d.rec)}</td><td class="small">${st}</td>`
+            + (F.rhCol ? `<td class="small" data-rh="${esc(x.d.asset)}">${insights.isRhel(r.os) ? '<span class="muted">…</span>' : '<span class="muted">–</span>'}</td>` : '');
+    },
+    // what the catalogue says about a QID when nothing is open any more (every machine fixed)
+    taskQidCard(qids, what) {
+        const qm = (this.data && this.data.vd && this.data.vd.qmap) || new Map(), qs = qids.slice(0, 5).map(q => [q, qm.get(String(q))]).filter(([, q]) => q);
+        if (!qs.length) return '';
+        return qs.map(([id, q]) => `<div class="card pad"><h2>QID ${esc(id)} · ${esc(plain(q.title || ''))}</h2>${what === 'how'
+            ? `<div class="prose">${q.solution ? linkify(esc(plain(q.solution))) : '<span class="muted">Qualys gives no solution text for this one.</span>'}</div>`
+            : `${q.threat ? `<p class="prose" style="margin:0">${esc(plain(q.threat)).slice(0, 1600)}</p>` : '<p class="muted small" style="margin:0">No description.</p>'}${(q.cves || []).length ? `<div class="tiny t2" style="margin-top:8px">${esc((q.cves || []).slice(0, 20).map(c => c.id || c).join(', '))}</div>` : ''}`}</div>`).join('');
+    },
+    taskHow(t, F, K) {
+        if (F) return `<div class="card pad answer mb"><div class="eyebrow">The fix · ${fmtNum(F.g.machines.size)} of this task's machines still to fix</div><div class="big">${esc(F.install)}</div><div class="who">${F.who}<span>${ic('b-clock')} ${this.dueTxt(F.g.due)}</span></div>
+                ${F.kev ? `<p class="small" style="margin:10px 0 0"><span class="chip hot">⚑ CISA KEV</span> <strong>CISA's required action:</strong> ${esc(F.kev.action || '')}</p>` : ''}
+                <div class="row mt"><button class="btn sm" onclick="UI.openFix(${esc(JSON.stringify(String(F.g.key)))})">The whole fix page (every team) ${ic('b-arrow-right')}</button></div></div>` + F.how;
+        const src = t.source || {}, qids = this.taskQids(t);
+        if (t.type === 'eol' && !qids.length) {
+            const end = typeof t.secEnd === 'string' && t.secEnd ? EolDates.fmt(t.secEnd) : '';
+            return `<div class="card pad howto"><h2>${ic('b-list-checks')} What to do</h2><ol style="margin:0; padding-left:0; list-style:none; display:grid; gap:8px">
+                <li><span class="step-n">1</span><strong>Upgrade or replace ${esc(src.label || 'the operating system')}</strong>${end ? ` (security support ${EolDates.days(t.secEnd) < 0 ? 'ended' : 'ends'} ${esc(end)})` : ''} on each machine still to fix, or retire it.</li>
+                <li><span class="step-n">2</span>If it cannot move in time, record it in Accepted risks with the reason and who approved it.</li>
+                <li><span class="step-n">3</span>Mark each machine fixed here; the next Qualys scan and the register confirm it.</li></ol></div>`;
+        }
+        if (!qids.length) return '<div class="card pad"><p class="small t2" style="margin:0">This task has no QIDs, so there is no vendor fix to show.</p></div>';
+        return `<div class="card pad"><p class="small t2" style="margin:0">${K.list.length ? '' : 'Nothing is open for this task\'s machines still to fix any more (fixed, or risk accepted), so this is what Qualys\'s catalogue says.'}</p></div>` + this.taskQidCard(qids, 'how');
+    },
+    taskBg(t, F, K) { return F ? F.bg : this.taskQidCard(this.taskQids(t), 'bg') || '<div class="card pad"><p class="small t2" style="margin:0">No background for this task.</p></div>'; },
+    // the Qualys evidence kept with the task (taken when it was assigned)
+    async taskEv(t) {
+        if (StorageService.mode !== 'server' || !this.taskQids(t).length) { this._tkEv = null; return null; }
+        try { const r = await fetch('api/tasks/' + encodeURIComponent(t.id) + '/evidence', { cache: 'no-store' }); const j = r.ok ? await r.json() : null; this._tkEv = { id: t.id, j }; return j; } catch (e) { this._tkEv = null; return null; }
+    },
+    taskEvBar(t, ev) {
+        if (!ev) return '';
+        const E = ev.evidence, when = (ms) => new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        const btn = this.canEdit && ev.configured ? ` <button class="linkbtn small" onclick="UI.taskEvRefresh(this)" title="Ask Qualys again for the machines still to fix">${ic('b-arrows-clockwise')} Refresh</button>` : '';
+        let txt;
+        if (ev.running) txt = '<span class="small" role="status">⟳ Taking the Qualys evidence…</span>';
+        else if (!E) txt = `<span class="tiny muted">${ev.configured ? 'No Qualys evidence yet: it is taken when the task is assigned.' : 'Qualys evidence: the Qualys connection is not set up here.'}</span>`;
+        else {
+            const why = { assigned: 'when assigned to ', reassigned: 'when re-assigned to ', refresh: 'by hand' }[E.why] || '';
+            txt = `<span class="tiny muted">✓ Qualys evidence taken ${esc(when(E.at))} ${esc(why)}${E.why === 'refresh' ? (E.by ? ' (' + esc(E.by) + ')' : '') : esc(E.assignee || '')}${E.note ? ' · ' + esc(E.note) : ''}${(E.missing || []).length ? ` · ${fmtNum(E.missing.length)} machine${E.missing.length === 1 ? '' : 's'} not in the last Qualys sync` : ''}</span>`;
+            if (E.error) txt += ` <span class="small" role="alert"><span class="st bad">✖ the last try failed: ${esc(E.error)}</span></span>`;
+        }
+        return `<div style="margin-top:4px">${txt}${ev.running ? '' : btn}</div>`;
+    },
+    async taskEvRefresh(btn) {
+        const id = this._taskCtx && this._taskCtx.id; if (!id) return;
+        if (btn) { btn.disabled = true; btn.textContent = '⟳ Asking Qualys…'; }
+        try {
+            const r = await fetch('api/tasks/' + encodeURIComponent(id) + '/evidence', { method: 'POST', headers: { 'X-Requested-With': 'portal' } });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) StorageService.toast(j.error || 'Could not take the evidence (' + r.status + ')');
+        } catch (e) { StorageService.toast('Could not reach the server'); }
+        this.render();
+    },
+    // while the server is taking it, look again every 5 seconds (up to 2 minutes)
+    taskEvPoll() {
+        clearTimeout(this._tkEvT);
+        const E = this._tkEv; if (!E || !E.j || !E.j.running) { this._tkEvN = 0; return; }
+        if ((this._tkEvN = (this._tkEvN || 0) + 1) > 24) return;
+        const id = E.id; this._tkEvT = setTimeout(() => { if (this.view === 'task' && this.arg === id) this.render(); }, 5000);
     },
     tkSet(state) { document.querySelectorAll('.tk-pick').forEach(c => { if (!c.checked) return; const s = document.querySelector(`.tk-state[data-i="${c.dataset.i}"]`); if (s) s.value = state; }); },
     // the classic task window's rules: every machine done by hand -> Fixed, awaiting scan (unless the status was changed now)
@@ -2191,8 +2306,11 @@ const UI = {
     taskMachCsv() {
         const t = RemediationService.get(this._taskCtx.id); if (!t) return;
         const reg = new Map(StorageService.peek(StorageService.KEYS.ASSET_REGISTER).map(r => [r.normalizedName, r]));
-        const rows = [['Machine', 'Name', 'Team now', 'Team when added', 'State', 'Changed', 'By', 'Note', 'Counted']];
-        (t.assets || []).forEach(a => { const r = reg.get(a.name) || {}; rows.push([a.name, r.originalName || '', r.owner || '', a.team || '', a.state || 'open', a.at || '', a.by || '', a.note || '', RemediationService.counts(t, a) ? 'yes' : 'no (retired, moved or in another team)']); });
+        const E = this._tkEv && this._tkEv.id === t.id && this._tkEv.j && this._tkEv.j.evidence && this._tkEv.j.evidence.machines ? this._tkEv.j.evidence : null;     // v4.63
+        const rows = [['Machine', 'Name', 'Team now', 'Team when added', 'State', 'Changed', 'By', 'Note', 'Counted', ...(E ? ['Qualys evidence (taken ' + String(new Date(E.at).toISOString()).slice(0, 16).replace('T', ' ') + ' UTC)'] : [])]];
+        (t.assets || []).forEach(a => { const r = reg.get(a.name) || {}, m = E && E.machines[a.name];
+            rows.push([a.name, r.originalName || '', r.owner || '', a.team || '', a.state || 'open', a.at || '', a.by || '', a.note || '', RemediationService.counts(t, a) ? 'yes' : 'no (retired, moved or in another team)',
+                ...(E ? [m ? this.evPlain(Object.entries(m.d || {}).map(([qid, rr]) => ({ qid, rows: rr }))) : ''] : [])]); });
         this.download(`${t.id}-machines.csv`, this.csvText(rows), 'text/csv');
         StorageService.toast(`Exported ${fmtNum(rows.length - 1)} machines`);
     },
@@ -2420,10 +2538,10 @@ const UI = {
         StorageService.toast(`Exported ${fmtNum(c.rows.length)} machines`);
     },
     // the fix group for a key: from the chosen team, else from every team (a machine's finding may be outside the team)
-    async fixGroup(key) {
+    async fixGroup(key, team) {
         const D0 = await this.load();
         if (D0.lean) {
-            const j = await this.qGet('api/q/fix?' + new URLSearchParams({ key, team: this.team, model: this.modelQ() }));
+            const j = await this.qGet('api/q/fix?' + new URLSearchParams({ key, team: team || this.team, model: this.modelQ() }));
             if (j) {
                 if (!j.found) return { g: null, D: D0 };
                 const g = this.srvRow(j.group);
@@ -2438,9 +2556,14 @@ const UI = {
         if (!g) { const fam = this.groups(this.scored(this.saved, D), D, false).find(x => x.key === key); g = fam; }
         return { g, D };
     },
-    async fixHTML(key) {
-        const { g, D } = await this.fixGroup(key);
+    async fixHTML(key, opt = {}) {
+        let { g, D } = await this.fixGroup(key, opt.team);
         if (D && D.vd && D.vd.ready) await D.vd.ready;
+        if (g && opt.only) {          // v4.63 the task page: only the task's machines still to fix
+            const items = g.items.filter(x => opt.only.has(x.d.asset));
+            g = items.length ? { ...g, items, machines: new Set(items.map(x => x.d.asset)) } : null;
+        }
+        if (opt.embed && !g) return null;
         if (!g) { this._fixCtx = null; return this.dHead('d-wrench', 4, 'Fix', 'Not open any more') + '<div class="dbody"><p class="empty">This fix has no open findings now (fixed, or risk accepted).</p></div>'; }
         const rep = g.family ? g.newest : g, q = D.vd.qmap.get(rep.qid) || {}, can = this.canEdit;
         const list = g.items.map(x => x.d);
@@ -2505,17 +2628,7 @@ const UI = {
             </tbody></table></div></div>`;
         const T = ['mach', 'how', 'bg'].includes(this.fixTab) ? this.fixTab : 'mach', tabs = [['mach', `${ic('d-cpu')} Machines (${fmtNum(g.machines.size)})`], ['how', ic('b-list-checks') + ' How to fix'], ['bg', `${ic('b-info')} Background`]];      // v4.54.1: Machines first
         const panel = (id, html) => `<div class="dbody" data-fpanel="${id}" ${T === id ? '' : 'hidden'}>${html}</div>`;
-        return this.dHead('d-wrench', 4, `How to fix · ${g.family ? fmtNum(g.members.length) + ' updates for one product' : 'QID ' + esc(g.qid)}`, esc(g.family ? g.title : plain(g.title)),
-                `<div style="margin-top:4px">${this.pBadge(g.p, g.word)} ${g.kev ? '<span class="chip hot">⚑ CISA KEV</span>' : g.exploited ? '<span class="chip hot">⚑ exploited</span>' : ''}${g.epss ? `<span class="chip">EPSS ${(g.epss * 100).toFixed(g.epss < 0.1 ? 1 : 0)}%</span>` : ''}${g.patchable ? '<span class="chip">patch available</span>' : '<span class="chip">no patch</span>'} <span class="tiny muted">${esc(P.name)}</span></div>`)
-            + `<div class="card pad answer mb"><div class="eyebrow">The fix</div><div class="big" id="fix-answer">${esc(install)}</div>
-                <div class="who">${who}<span>${ic('b-clock')} ${this.dueTxt(g.due)}</span></div>
-                ${kev ? `<p class="small" style="margin:10px 0 0"><span class="chip hot">⚑ CISA KEV</span> <strong>CISA's required action:</strong> ${esc(kev.action || '')}${kev.ransomware === 'Known' ? ' · <strong>used by ransomware</strong>' : ''}</p>` : ''}
-                <div class="row mt">${can ? `<button class="btn primary" onclick="UI.trackForm()">${ic('b-list-checks')} Track this fix</button>` : ''}<button class="btn" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn" onclick="UI.fixCsv()">${ic('b-download-simple')} CSV</button>
-                    ${can ? `<button class="btn" onclick="UI.raForm('fix')" title="Hide this fix on chosen machines until a date, with the reason and who approved it">⚖ Accept risk</button>` : ''}</div>
-                ${tk.length ? `<p class="small" style="margin:10px 0 0">${ic('b-list-checks')} Already tracked: ${tk.map(t => `<strong>${esc(t.id)}</strong> ${esc(t.title)} · ${esc(t.status)}${t.assignee ? ' · ' + esc(t.assignee) : ''}${t.due ? ' · due ' + esc(t.due) : ''}`).join('<br>')}</p>` : ''}
-                <div id="track-box"></div></div>
-            <div class="row mb" role="tablist" aria-label="Fix">${tabs.map(([id, l]) => `<button class="btn ${T === id ? 'primary' : ''}" role="tab" data-ftab="${id}" aria-selected="${T === id}" onclick="UI.fixTabGo('${id}')">${l}</button>`).join('')}</div>`
-            + panel('how', `
+        const howHTML = `
             <div class="card pad howto"><h2>${ic('b-list-checks')} What to do</h2><ol style="margin:0; padding-left:0; list-style:none; display:grid; gap:8px">${steps.map((t, i) => `<li><span class="step-n">${i + 1}</span>${t}</li>`).join('')}</ol></div>
             ${osHTML}
             <div class="card pad"><h2>${ic('b-info')} The vendor's fix <span class="tiny muted" style="font-weight:400">(Qualys${g.family ? ', for the newest update' : ''})</span></h2>
@@ -2526,22 +2639,34 @@ const UI = {
             <div class="card pad"><div class="row between"><h2 style="margin:0">${ic('d-chart-line-up')} Public fix data</h2><button class="btn sm" onclick="UI.intel(this)">${ic('b-magnifying-glass')} Look up</button></div>
                 <div id="intel-box" class="small t2" style="margin-top:8px">Fix versions and advisories from NVD, CISA KEV, FIRST EPSS, Red Hat and OSV.dev. Only the CVE numbers are sent.</div></div>
             <div class="card pad"><div class="row between"><h2 style="margin:0">${ic('d-sliders-horizontal')} AI remediation plan</h2><span class="row"><button class="btn sm" onclick="UI.ai('qid', '${esc(String(rep.qid))}')">Generate</button><button class="btn sm" title="Ask again" onclick="UI.ai('qid', '${esc(String(rep.qid))}', true)">${ic('b-arrows-clockwise')}</button></span></div>
-                <div id="ai-out" data-key="qid:${esc(String(rep.qid))}" class="small" style="margin-top:8px">${app.aiCache.get('qid:' + rep.qid) || '<span class="t2">A rollout plan across these machines: order, batching by service and OS, change risk, steps per OS, and how to verify. Uses the AI settings from the classic site (Chrome\'s on-device AI by default).</span>'}</div></div>`)
-            + panel('mach', `<div class="card"><div class="pad row between"><div><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(g.machines.size)})</h2><p class="tiny muted" style="margin:4px 0 0">Click a machine for everything open on it. ✎ edits it.${D.lean && rows.length > 300 ? ` The first 300 of ${fmtNum(rows.length)}, most urgent first: Machine list and CSV download them all.` : ''}</p></div>
+                <div id="ai-out" data-key="qid:${esc(String(rep.qid))}" class="small" style="margin-top:8px">${app.aiCache.get('qid:' + rep.qid) || '<span class="t2">A rollout plan across these machines: order, batching by service and OS, change risk, steps per OS, and how to verify. Uses the AI settings from the classic site (Chrome\'s on-device AI by default).</span>'}</div></div>`;
+        const machHTML = `<div class="card"><div class="pad row between"><div><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(g.machines.size)})</h2><p class="tiny muted" style="margin:4px 0 0">Click a machine for everything open on it. ✎ edits it.${D.lean && rows.length > 300 ? ` The first 300 of ${fmtNum(rows.length)}, most urgent first: Machine list and CSV download them all.` : ''}</p></div>
                 <span class="row">${this.evBar('q', this.evQids(g).join(','))}<button class="btn sm" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn sm" onclick="UI.fixCsv()">${ic('b-download-simple')} CSV</button></span></div>
                 <div class="scroll"><table class="tbl"><thead><tr><th>Machine</th><th>Priority</th><th>Automox</th><th class="hide-sm">Found</th>${rhCol ? '<th>Red Hat advisory</th>' : ''}${this.evGot('q', this.evQids(g).join(',')) ? '<th>Qualys evidence</th>' : ''}</tr></thead><tbody>
                 ${(D.lean ? rows.slice(0, 300) : rows).map(({ x, a }) => { const r = reg(x.d.asset), nn = AssetNotes.forFinding(x.d.asset, x.d.qid).length;
                     const st = !a ? '<span class="muted">–</span>' : `<strong>${{ will: '⟳ will install', later: `${ic('b-clock')} later`, blocked: '⚠ blocked', manual: ic('b-hand') + ' by hand', done: '✓ installed' }[a.b] || esc(a.b)}</strong>${a.when ? ' · ' + esc(day(a.when)) : ''}<div class="tiny muted">${esc(a.why || '')}${a.pkgs.length ? ' · ' + esc(a.pkgs.slice(0, 2).join(', ')) : ''}</div>`;
                     return `<tr class="click" data-n="${esc(x.d.asset)}" onclick="UI.openMachine(this.dataset.n)"><td><span class="machine">${esc(r.originalName || x.d.asset)}</span>${this.pen(x.d.asset)}${nn ? ` <span class="chip" title="Comments on this finding">${ic('b-chat-circle-text')} ${nn}</span>` : ''}<div class="tiny muted">${esc(r.owner || 'Unknown')} · ${esc(r.service || 'Unclassified')} · ${esc(String(r.os || '').slice(0, 40))}${x.n > 1 ? ` · ${fmtNum(x.n)} findings` + (g.family ? ' (QID ' + esc(x.qids.join(', ')) + ')' : '') : g.family ? ' · QID ' + esc(x.d.qid) : ''}</div></td>
                         <td>${this.pBadge(x.e.p, x.e.word)}<div class="tiny">${this.dueTxt(x.e.due)}</div>${this.recChip(x.rec || x.d.rec)}</td><td class="small">${st}</td><td class="hide-sm small nowrap">${esc(String(x.d.first || '').slice(0, 10))}<div class="tiny muted">${fmtNum(x.d.age || 0)} d</div></td>${rhCol ? `<td class="small" data-rh="${esc(x.d.asset)}">${insights.isRhel(r.os) ? '<span class="muted">…</span>' : '<span class="muted">–</span>'}</td>` : ''}${this.evGot('q', this.evQids(g).join(',')) ? `<td onclick="event.stopPropagation()" style="min-width:260px">${this.evHTML(this.evFor('q', this.evQids(g).join(','), x.d.asset, x.qids || [x.d.qid]), true)}</td>` : ''}</tr>`; }).join('')}
-                </tbody></table></div></div>`)
-            + panel('bg', `<div class="card pad"><h2>${ic('b-warning')} What it is</h2>
+                </tbody></table></div></div>`;
+        const bgHTML = `<div class="card pad"><h2>${ic('b-warning')} What it is</h2>
                 <div class="kv"><div><span>Machines</span><b>${fmtNum(g.machines.size)}</b></div><div><span>Severity</span><b>${esc(String(q.sev || '–'))}${q.cves?.[0]?.cvss ? ' · CVSS ' + esc(q.cves[0].cvss) : ''}</b></div><div><span>Patch released</span><b>${relDate(q.patchReleased)}</b></div><div><span>Oldest finding</span><b>${fmtNum(Math.max(0, ...list.map(d => d.age || 0)))} d</b></div></div>
                 <p class="small t2" style="margin:10px 0 0">Why this priority: ${esc((g.why || []).join(' · ') || '–')}</p>
                 ${q.threat ? `<p class="prose" style="margin:10px 0 0">${esc(plain(q.threat)).slice(0, 1600)}</p>` : ''}
                 ${q.impact ? `<p class="prose small t2" style="margin:10px 0 0"><strong>Impact:</strong> ${esc(plain(q.impact)).slice(0, 800)}</p>` : ''}
                 ${cves ? `<div style="margin-top:8px">${cves}${(q.cves || []).length > 12 ? `<span class="tiny muted">+${fmtNum(q.cves.length - 12)} more</span>` : ''}</div>` : ''}</div>
-                ${g.family ? `<div class="card pad"><h2>The ${fmtNum(g.members.length)} updates in this family</h2><table class="tbl"><tbody>${g.members.map(m => `<tr><td style="width:1%">${this.pBadge(m.p, m.word)}</td><td class="small">${esc(m.title)}<div class="tiny muted">QID ${esc(m.qid)}${m.released ? ' · released ' + esc(new Date(m.released).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })) : ''}</div></td><td class="mono small" style="text-align:right">${fmtNum(m.machines.size)}</td></tr>`).join('')}</tbody></table></div>` : ''}`);
+                ${g.family ? `<div class="card pad"><h2>The ${fmtNum(g.members.length)} updates in this family</h2><table class="tbl"><tbody>${g.members.map(m => `<tr><td style="width:1%">${this.pBadge(m.p, m.word)}</td><td class="small">${esc(m.title)}<div class="tiny muted">QID ${esc(m.qid)}${m.released ? ' · released ' + esc(new Date(m.released).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })) : ''}</div></td><td class="mono small" style="text-align:right">${fmtNum(m.machines.size)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+        if (opt.embed) return { g, q, rep, how: howHTML, bg: bgHTML, rows, rhCol, install, who, kev, axOn, day };      // v4.63 the task page
+        return this.dHead('d-wrench', 4, `How to fix · ${g.family ? fmtNum(g.members.length) + ' updates for one product' : 'QID ' + esc(g.qid)}`, esc(g.family ? g.title : plain(g.title)),
+                `<div style="margin-top:4px">${this.pBadge(g.p, g.word)} ${g.kev ? '<span class="chip hot">⚑ CISA KEV</span>' : g.exploited ? '<span class="chip hot">⚑ exploited</span>' : ''}${g.epss ? `<span class="chip">EPSS ${(g.epss * 100).toFixed(g.epss < 0.1 ? 1 : 0)}%</span>` : ''}${g.patchable ? '<span class="chip">patch available</span>' : '<span class="chip">no patch</span>'} <span class="tiny muted">${esc(P.name)}</span></div>`)
+            + `<div class="card pad answer mb"><div class="eyebrow">The fix</div><div class="big" id="fix-answer">${esc(install)}</div>
+                <div class="who">${who}<span>${ic('b-clock')} ${this.dueTxt(g.due)}</span></div>
+                ${kev ? `<p class="small" style="margin:10px 0 0"><span class="chip hot">⚑ CISA KEV</span> <strong>CISA's required action:</strong> ${esc(kev.action || '')}${kev.ransomware === 'Known' ? ' · <strong>used by ransomware</strong>' : ''}</p>` : ''}
+                <div class="row mt">${can ? `<button class="btn primary" onclick="UI.trackForm()">${ic('b-list-checks')} Track this fix</button>` : ''}<button class="btn" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn" onclick="UI.fixCsv()">${ic('b-download-simple')} CSV</button>
+                    ${can ? `<button class="btn" onclick="UI.raForm('fix')" title="Hide this fix on chosen machines until a date, with the reason and who approved it">⚖ Accept risk</button>` : ''}</div>
+                ${tk.length ? `<p class="small" style="margin:10px 0 0">${ic('b-list-checks')} Already tracked: ${tk.map(t => `<strong>${esc(t.id)}</strong> ${esc(t.title)} · ${esc(t.status)}${t.assignee ? ' · ' + esc(t.assignee) : ''}${t.due ? ' · due ' + esc(t.due) : ''}`).join('<br>')}</p>` : ''}
+                <div id="track-box"></div></div>
+            <div class="row mb" role="tablist" aria-label="Fix">${tabs.map(([id, l]) => `<button class="btn ${T === id ? 'primary' : ''}" role="tab" data-ftab="${id}" aria-selected="${T === id}" onclick="UI.fixTabGo('${id}')">${l}</button>`).join('')}</div>`
+            + panel('how', howHTML) + panel('mach', machHTML) + panel('bg', bgHTML);
     },
     // ---- public fix data (NVD, CISA KEV, EPSS, Red Hat, OSV): the classic lookup, laid out for this panel
     async intel(btn) {

@@ -37,7 +37,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.62.0"
+VERSION = "4.63.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -2047,6 +2047,10 @@ def _create_tasks(user, items):
             out.append(t)
         bump_tasks(cur, user)
         audit(cur, user, "task-created", ", ".join(t["id"] for t in out))
+    for t in out:
+        why = qualys.evidence_trigger(None, t)
+        if why:
+            _tev_start(t, why, user)
     return {"tasks": out}
 
 
@@ -2078,7 +2082,110 @@ def _update_task(user, task_id, body):
         cur.execute("UPDATE records SET doc=%s WHERE collection=%s AND seq=%s", (json.dumps(t, separators=(",", ":")), TASKS, seq))
         log_changes(cur, user, TASKS, [json.dumps(for_log(old))], [for_log(t)])
         bump_tasks(cur, user)
+    why = qualys.evidence_trigger(old, t)
+    if why:
+        _tev_start(t, why, user)
     return {"task": t}
+
+
+# ------------------------------------------------------------------ v4.63 Qualys evidence kept with a task
+# Taken in the background when a task is assigned or re-assigned (and on Refresh): what Qualys found on each machine still to
+# fix, for the task's QIDs. From the evidence allowance (qualys.EV_CALLS an hour), never the sync's. Kept in the qualys
+# table (kind 'tev', k = task id), apart from the task itself, so taking it never makes someone's open task page out of date.
+_tev_running = set()
+_tev_lock = threading.Lock()
+
+
+def _tev_get(task_id):
+    with conn_ctx() as c, c.cursor() as cur:
+        cur.execute("SELECT doc FROM qualys WHERE kind='tev' AND k=%s", (task_id[:80],))
+        r = cur.fetchone()
+    return json.loads(r[0]) if r else None
+
+
+def _tev_take(t, why, user):
+    """Take and keep the evidence for task t. Returns the stored record (with error when Qualys refused)."""
+    try:
+        idx = qualys.host_index()
+    except Exception:
+        idx = []
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, base, upd = _q_ctx(cur, "")
+    m = _ev_match(D, idx)
+    try:
+        doc = qualys.task_evidence(t, m, lambda h, q: qualys.evidence(host_ids=h, qids=q, refresh=True), why, user)
+    except qualys.QxError as e:
+        doc = {"at": int(time.time() * 1000), "why": why, "assignee": t.get("assignee") or "", "by": user, "error": str(e), "kind": e.kind}
+        old = _tev_get(t["id"])
+        if old and old.get("machines"):
+            doc = {**old, "error": str(e), "kind": e.kind, "failedAt": doc["at"]}       # keep what was taken before
+    with conn_ctx() as c, c.cursor() as cur:
+        cur.execute("REPLACE INTO qualys (kind, k, doc) VALUES ('tev', %s, %s)", (t["id"][:80], json.dumps(doc, separators=(",", ":"))))
+        audit(cur, user, "task-evidence", f"{t['id']} ({why})" + (" failed: " + doc["error"] if doc.get("error") else ""))
+    return doc
+
+
+def _tev_run(t, why, user):
+    try:
+        _tev_take(t, why, user)
+    except Exception as e:
+        print(f"[task-evidence] {t.get('id')} failed: {e}", flush=True)
+    finally:
+        with _tev_lock:
+            _tev_running.discard(t["id"])
+
+
+def _tev_start(t, why, user):
+    """Start taking a task's evidence in the background (once at a time per task). Not when Qualys is not set up."""
+    if not qualys.configured() or not qualys.task_qids(t):
+        return False
+    with _tev_lock:
+        if t["id"] in _tev_running:
+            return False
+        _tev_running.add(t["id"])
+    threading.Thread(target=_tev_run, args=(t, why, user), daemon=True, name="tev-" + t["id"]).start()
+    return True
+
+
+def _task_doc(task_id):
+    with conn_ctx() as c, c.cursor() as cur:
+        cur.execute("SELECT doc FROM records WHERE collection=%s", (TASKS,))
+        for (doc,) in cur.fetchall():
+            d = json.loads(doc)
+            if d.get("id") == task_id:
+                return d
+    return None
+
+
+@app.get("/api/tasks/{task_id}/evidence")
+def task_evidence_get(task_id: str):
+    """The Qualys evidence kept with a task (null when none was taken), and whether it is being taken now."""
+    with _tev_lock:
+        running = task_id in _tev_running
+    return {"evidence": _tev_get(task_id), "running": running, "configured": qualys.configured()}
+
+
+@app.post("/api/tasks/{task_id}/evidence")
+def task_evidence_refresh(task_id: str, request: Request):
+    """Take the task's evidence again now (editors). Waits for Qualys (usually a few seconds)."""
+    user = current_user(request)
+    if not qualys.configured():
+        return JSONResponse({"error": "The Qualys connection is not set up on this server, so evidence cannot be asked for.", "kind": "setup"}, status_code=503)
+    t = _task_doc(task_id)
+    if not t:
+        raise HTTPException(404, "No such task")
+    if not qualys.task_qids(t):
+        return JSONResponse({"error": "This task has no QIDs, so there is no Qualys evidence to take.", "kind": "data"}, status_code=400)
+    with _tev_lock:
+        if task_id in _tev_running:
+            return JSONResponse({"error": "Already being taken: try again in a moment.", "kind": "busy"}, status_code=409)
+        _tev_running.add(task_id)
+    try:
+        doc = _tev_take(t, "refresh", user)
+    finally:
+        with _tev_lock:
+            _tev_running.discard(task_id)
+    return {"evidence": doc, "running": False, "configured": True}
 
 
 @app.post("/api/tasks/{task_id}/comments")

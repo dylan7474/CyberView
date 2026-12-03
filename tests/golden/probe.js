@@ -336,6 +336,40 @@
             const live = (L[0].assets || []).filter(a => !RemediationService.gone(L[0], a)), todo = live.filter(a => !['fixed', 'verified', 'excluded', 'moved'].includes(a.state)).length;
             if (seg.length !== 4 || seg[0] + seg[1] + seg[2] !== seg[3] || seg[0] !== todo) bad.push('machine views ' + seg.join('/'));
             if (document.querySelectorAll('#page tbody tr.click').length !== todo) bad.push(`opens with ${document.querySelectorAll('#page tbody tr.click').length} machines, ${todo} still to fix`); }
+          // v4.63 the task page: tabs (Machines first), the fix page's How to fix and Background for the machines still to fix,
+          // the Qualys evidence kept with the task (a stand-in answer: no Qualys here), and its CSV column
+          { const tabs = [...document.querySelectorAll('#page [data-ttab]')].map(b => b.dataset.ttab).join(',');
+            if (tabs !== 'mach,how,bg,talk') bad.push('task tabs ' + tabs);
+            const Lq = L.find(t => UI.taskQids(t).length && (t.assets || []).some(a => !['fixed', 'verified', 'excluded', 'moved'].includes(a.state) && !RemediationService.gone(t, a)));
+            if (!Lq) bad.push('no open task with QIDs to check');
+            else {
+              const todo = (Lq.assets || []).filter(a => !['fixed', 'verified', 'excluded', 'moved'].includes(a.state) && !RemediationService.gone(Lq, a)).map(a => a.name);
+              const f0 = window.fetch, q = UI.taskQids(Lq)[0];
+              window.fetch = async (u, o) => /api\/tasks\/[^/]+\/evidence/.test(String(u)) && !(o && o.method === 'POST') ? new Response(JSON.stringify({ configured: true, running: false,
+                  evidence: { at: Date.now(), why: 'assigned', assignee: 'someone', by: 'x', qids: [q], asked: todo.length, missing: [], machines: { [todo[0]]: { host: '1', scan: '', d: { [q]: [{ port: '', proto: '', status: 'Active', last: '2026-11-01', text: 'Version is 9.9.9 <script>x</script>', cut: false }] } } } } }), { status: 200 }) : f0(u, o);
+              try {
+                UI.taskTab = 'mach'; UI.taskMv = 'todo'; await UI.openTask(Lq.id); await new Promise(r => setTimeout(r, 500));
+                const mp = document.querySelector('[data-tpanel=mach]'), hd = mp ? mp.querySelector('thead').innerText : '';
+                if (!/Qualys evidence taken .* when assigned to someone/.test(mp ? mp.innerText : '')) bad.push('task evidence bar: ' + (mp ? mp.innerText.slice(0, 120) : 'no panel'));
+                if (!/QUALYS EVIDENCE|Qualys evidence/i.test(hd)) bad.push('no evidence column');
+                if (mp && mp.querySelector('details.ev script')) bad.push('evidence text not escaped');
+                if (!mp || !/Version is 9\.9\.9/.test(mp.querySelector('details.ev') ? mp.querySelector('details.ev').textContent : '')) bad.push('evidence text missing');
+                const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.taskMachCsv(); } finally { UI.download = dl; }
+                if (!/Qualys evidence \(taken/.test(got[0] || '') || !/Version is 9\.9\.9/.test(got[0] || '')) bad.push('task CSV has no evidence');
+                // How to fix: the fix page's own content (the vendor's fix + public data + AI plan) when anything is open, else the catalogue
+                const K = UI._tkFix, how = document.querySelector('[data-tpanel=how]'), bg = document.querySelector('[data-tpanel=bg]');
+                if (K && K.list.length) {
+                  const F = K.list[0], fixT = await UI.fixHTML(String(F.g.key), { embed: true, only: new Set(todo), team: 'ALL' });
+                  if (!how || !/The vendor's fix/.test(how.textContent) || !how.querySelector('#intel-box') || !how.querySelector('#ai-out')) bad.push('task How to fix lacks the fix page parts');
+                  if (fixT && F.g.machines.size !== fixT.g.machines.size) bad.push('task fix machines differ');
+                  if ([...F.g.machines].some(n => !todo.includes(n))) bad.push('task fix shows a machine not still to fix');
+                  if (!bg || !/What it is/.test(bg.textContent)) bad.push('task Background lacks What it is');
+                  if (!/PRIORITY/i.test(hd) || !/AUTOMOX/i.test(hd)) bad.push('no Priority/Automox columns');
+                } else if (!how || !/QID/.test(how.textContent)) bad.push('task How to fix: no catalogue text');
+                UI.taskTabGo('talk'); if (document.querySelector('[data-tpanel=talk]').hidden || !document.querySelector('[data-tpanel=mach]').hidden) bad.push('tab switch');
+                UI.taskTabGo('mach');
+              } finally { window.fetch = f0; }
+            } }
           UI.mfClear('task'); try { localStorage.removeItem('cyberview.new.mfilter'); UI.mach.f = null; } catch (e) { }
           UI.go('work'); await new Promise(r => setTimeout(r, 300));
           out.tasks = bad.length ? bad.join('; ') : `ok (${L.length} tasks, ${O.length} open, tiles ${Object.values(want).join('/')})`;

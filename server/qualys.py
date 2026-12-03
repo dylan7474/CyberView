@@ -860,6 +860,57 @@ def record_rules(recs):
     return [{"dead": ag(x) and days(newest_ag.get(x["n"], ""), x.get("scan")) > DEAD_DAYS, "old": days(newest.get(x["n"], ""), x.get("scan")) > OLD_DAYS} for x in recs]
 
 
+# v4.63 Qualys evidence taken for a task when it is assigned (or re-assigned), kept with the task (qualys kind 'tev')
+TASK_DONE = ("fixed", "verified", "excluded", "moved")
+
+
+def task_qids(t):
+    """The QIDs a task tracks (its source), up to 50."""
+    src = t.get("source") if isinstance(t.get("source"), dict) else {}
+    qs = [str(q) for q in (src.get("qids") or []) if str(q).isdigit()]
+    if not qs and src.get("kind") == "qid" and str(src.get("key") or "").isdigit():
+        qs = [str(src["key"])]
+    return list(dict.fromkeys(qs))[:50]
+
+
+def task_todo(t):
+    """The task's machines still to fix (the machines the evidence is taken for)."""
+    return [a["name"] for a in t.get("assets") or [] if isinstance(a, dict) and a.get("name") and a.get("state") not in TASK_DONE]
+
+
+def evidence_trigger(old, new):
+    """'assigned' (a task made with an assignee, or given one), 'reassigned' (someone else), else None."""
+    who = str((new or {}).get("assignee") or "")
+    if not who or str((new or {}).get("status") or "") in ("Verified", "Cancelled", "Risk accepted"):
+        return None
+    was = str((old or {}).get("assignee") or "")
+    return None if who == was else "reassigned" if was else "assigned"
+
+
+def task_evidence(t, match, fetch, why="assigned", by=""):
+    """Build the evidence record for task t. match: {qualys host id: machine}; fetch(host_ids, qids) -> evidence()'s answer.
+    Machines Qualys does not know are listed in missing; nothing is fetched when there are no QIDs or no known machines."""
+    qids, todo = task_qids(t), task_todo(t)
+    hids = {}
+    for h, n in match.items():
+        if n in todo:
+            hids.setdefault(n, []).append(h)
+    doc = {"at": int(time.time() * 1000), "why": why, "assignee": t.get("assignee") or "", "by": by, "qids": qids,
+           "asked": len(todo), "missing": sorted(n for n in todo if n not in hids), "machines": {}}
+    if not qids or not hids:
+        doc["note"] = "no QIDs" if not qids else "none of the machines is in the last Qualys sync"
+        return doc
+    res = fetch([h for v in hids.values() for h in v], qids)[0]
+    for h, x in res.items():
+        n = match.get(h)
+        if n not in hids:
+            continue
+        e = doc["machines"].setdefault(n, {"host": h, "scan": x.get("scan") or "", "d": {}})
+        for q, rows in (x.get("d") or {}).items():
+            e["d"].setdefault(q, []).extend(rows)
+    return doc
+
+
 def host_index():
     """From the latest sync: each host's id, Qualys asset id, name and IP (to find a machine's host id). Kept per sync."""
     with _conn_ctx() as c, c.cursor() as cur:

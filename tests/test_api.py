@@ -473,6 +473,21 @@ st, r = vw.call("GET", "/api/msrc?ids=CVE-2024-38063,not-a-cve&os=Windows%20Serv
 check("msrc: a viewer may ask; Microsoft unreachable gives a clear answer, not an error page", st == 200 and r["errors"] == ["CVE-2024-38063"] and r["byOs"] == {} and list(r["docs"]) == ["CVE-2024-38063"], (st, r))
 check("msrc: no CVE number, nothing asked", vw.call("GET", "/api/msrc?ids=")[1] == {"docs": {}, "byOs": {}, "errors": []})
 
+# v4.64 kept evidence, and the assignee may refresh their own task
+st, ev = vw.call("GET", "/api/q/evidence?stored=1&machine=host-1")
+check("kept evidence: a viewer reads it without asking Qualys (none kept here)", st == 200 and ev.get("stored") is True and ev.get("by") == {}, (st, ev))
+st, r = ed.call("POST", "/api/tasks", {"task": {"type": "vuln", "title": "evidence for view2", "assignee": "view2", "status": "Open",
+                                                 "assets": [{"name": "host-1", "state": "open"}], "source": {"kind": "qid", "key": "123", "qids": ["123"]}}})
+tid = r["tasks"][0]["id"] if st == 200 else "TASK-X"
+st, ev = vw.call("POST", f"/api/tasks/{tid}/evidence")
+check("task evidence: the viewer it is assigned to may refresh it (here: Qualys not set up)", st == 503 and ev.get("kind") == "setup", (st, ev))
+st, r = ed.call("POST", "/api/tasks", {"task": {"type": "vuln", "title": "evidence for ed1", "assignee": "ed1", "status": "Open",
+                                                 "assets": [{"name": "host-1", "state": "open"}], "source": {"kind": "qid", "key": "123", "qids": ["123"]}}})
+tid2 = r["tasks"][0]["id"] if st == 200 else "TASK-Y"
+st, ev = vw.call("POST", f"/api/tasks/{tid2}/evidence")
+check("task evidence: a viewer may not refresh someone else's task", st == 403 and ev.get("kind") == "role", (st, ev))
+check("task evidence: a viewer still cannot save the task itself", vw.call("PUT", f"/api/tasks/{tid}", {"baseRev": 1, "task": {"title": "x"}})[0] == 403)
+
 # logout ends the session
 check("logout", admin.call("POST", "/api/logout")[0] == 200 and admin.call("GET", "/api/state")[0] == 401)
 print("\n%d failed" % len(fails) if fails else "\nall passed")

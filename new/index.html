@@ -378,7 +378,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.63.1"></script>
+<script src="app.js?v=4.64.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -795,6 +795,8 @@ const UI = {
             if (this.view === 'machine') this.invPaint();
             if (this.view === 'task' && this._fixCtx && this._fixCtx.task) { const { q, list } = this._fixCtx; app.inspRedHat(q, list).catch(() => { }); this.msrcFill().catch(e => console.warn('[msrc]', e)); this.rhFill().catch(e => console.warn('[insights]', e)); }
             if (this.view === 'task') this.taskEvPoll();
+            if (this.view === 'fix' && this._fixCtx && this._fixCtx.g) this.evStored('q', this.evQids(this._fixCtx.g).join(','));      // v4.64
+            if (this.view === 'machine' && this._inv) this.evStored('m', this._inv.name);
             if (this.view === 'fix' && this._fixCtx) { const { q, list } = this._fixCtx; app.inspRedHat(q, list).catch(() => { }); this.msrcFill().catch(e => console.warn('[msrc]', e)); this.rhFill().catch(e => console.warn('[insights]', e)); }
             this.paintFoot();
             this.bindCharts(el);
@@ -2153,8 +2155,8 @@ const UI = {
         const todoSet = new Set(live0.filter(MV.todo[1]).map(([a]) => a.name)), K = await this.taskFixes(t, todoSet);
         const F = K.cur, ev = await this.taskEv(t);
         const fr = new Map(); if (F) F.rows.forEach(r => { if (!fr.has(r.x.d.asset)) fr.set(r.x.d.asset, r); });
-        const evOf = (name) => { const m = ev && ev.evidence && ev.evidence.machines ? ev.evidence.machines[name] : null; if (!ev || !ev.evidence || !ev.evidence.machines) return null; if (!m) return [];
-            return Object.entries(m.d || {}).map(([qid, rows]) => ({ qid, rows, scan: m.scan })); };
+        const evOf = (name) => { const m = ev && ev.evidence && ev.evidence.machines ? ev.evidence.machines[name] : null; if (!m) return null;
+            return Object.entries(m.d || {}).map(([qid, rows]) => ({ qid, rows, scan: m.scan, at: m.ats ? m.ats[qid] : null })); };
         const evCol = !!(ev && ev.evidence && ev.evidence.machines && Object.keys(ev.evidence.machines).length);
         const TT = ['mach', 'how', 'bg', 'talk'].includes(this.taskTab) ? this.taskTab : 'mach';
         const ttabs = [['mach', `${ic('d-cpu')} Machines (${fmtNum(live0.length)})`], ['how', ic('b-list-checks') + ' How to fix'], ['bg', `${ic('b-info')} Background`], ['talk', `${ic('b-chat-circle-text')} Comments and history (${fmtNum((t.comments || []).length + hist.length)})`]];
@@ -2256,13 +2258,15 @@ const UI = {
     taskEvBar(t, ev) {
         if (!ev) return '';
         const E = ev.evidence, when = (ms) => new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-        const btn = this.canEdit && ev.configured ? ` <button class="linkbtn small" onclick="UI.taskEvRefresh(this)" title="Ask Qualys again for the machines still to fix">${ic('b-arrows-clockwise')} Refresh</button>` : '';
+        const mine = t.assignee && t.assignee === RemediationService.me();
+        const btn = (this.canEdit || mine) && ev.configured ? ` <button class="linkbtn small" onclick="UI.taskEvRefresh(this)" title="Ask Qualys again for the machines still to fix">${ic('b-arrows-clockwise')} Refresh</button>` : '';
         let txt;
         if (ev.running) txt = '<span class="small" role="status">⟳ Taking the Qualys evidence…</span>';
         else if (!E) txt = `<span class="tiny muted">${ev.configured ? 'No Qualys evidence yet: it is taken when the task is assigned.' : 'Qualys evidence: the Qualys connection is not set up here.'}</span>`;
         else {
-            const why = { assigned: 'when assigned to ', reassigned: 'when re-assigned to ', refresh: 'by hand' }[E.why] || '';
-            txt = `<span class="tiny muted">✓ Qualys evidence taken ${esc(when(E.at))} ${esc(why)}${E.why === 'refresh' ? (E.by ? ' (' + esc(E.by) + ')' : '') : esc(E.assignee || '')}${E.note ? ' · ' + esc(E.note) : ''}${(E.missing || []).length ? ` · ${fmtNum(E.missing.length)} machine${E.missing.length === 1 ? '' : 's'} not in the last Qualys sync` : ''}</span>`;
+            const why = { assigned: 'when assigned to ', reassigned: 'when re-assigned to ', refresh: 'by hand', backfill: 'automatically for ', stored: 'by someone looking at these machines' }[E.why] || '';
+            const at0 = E.ownAt || E.at;
+            txt = `<span class="tiny muted">✓ Qualys evidence taken ${esc(when(at0))} ${esc(why)}${E.why === 'refresh' ? (E.by ? ' (' + esc(E.by) + ')' : '') : E.why === 'stored' ? '' : esc(E.assignee || '')}${E.newer ? ` · newer evidence from ${esc(when(E.newer))} (someone asked Qualys since) shown where there is some` : ''}${E.note ? ' · ' + esc(E.note) : ''}${(E.missing || []).length ? ` · ${fmtNum(E.missing.length)} machine${E.missing.length === 1 ? '' : 's'} not in the last Qualys sync` : ''}</span>`;
             if (E.error) txt += ` <span class="small" role="alert"><span class="st bad">✖ the last try failed: ${esc(E.error)}</span></span>`;
         }
         return `<div style="margin-top:4px">${txt}${ev.running ? '' : btn}</div>`;
@@ -2918,38 +2922,45 @@ const UI = {
     // asked of Qualys when someone presses the button (/api/q/evidence), for one machine or one fix. Kept 4 hours on the server.
     ev: {},
     evQids(g) { return [...new Set((g.members && g.members.length ? g.members.map(m => m.qid) : [g.qid]).map(String))].slice(0, 50); },
-    evGot(kind, arg) { const e = this.ev[kind + ':' + arg]; return !!(e && e.by); },
+    evGot(kind, arg) { const e = this.ev[kind + ':' + arg]; return !!(e && e.by && (!e.stored || Object.keys(e.by).length)); },
+    // v4.64 what is kept from earlier look-ups (anyone's), shown without asking Qualys; once per page
+    evStored(kind, arg) { if (StorageService.mode !== 'server' || !arg) return; const key = kind + ':' + arg, e = this.ev[key];
+        if (e && !(e.stored && Date.now() - (e._t || 0) > 300000)) return;          // kept evidence is looked at again after 5 minutes
+        this.ev[key] = { ...(e || {}), quiet: !e }; this.evLoad(kind, arg, 0, true); },
     evBar(kind, arg) {
         const e = this.ev[kind + ':' + arg], k = esc(JSON.stringify(arg));
-        if (!e) return `<button class="btn sm" onclick="UI.evLoad('${kind}', ${k}, 0)" title="Ask Qualys what it found for each open finding: installed version, file path, registry value. Read-only.">${ic('b-magnifying-glass')} Qualys evidence</button>`;
+        if (!e || e.quiet || (e.stored && !Object.keys(e.by || {}).length)) return `<button class="btn sm" onclick="UI.evLoad('${kind}', ${k}, 0)" title="Ask Qualys what it found for each open finding: installed version, file path, registry value. Read-only.">${ic('b-magnifying-glass')} Qualys evidence</button>`;
         if (e.loading) return `<span class="small" role="status">⟳ Asking Qualys…${kind === 'q' ? ' (up to a minute for a fix on many machines)' : ''}</span>`;
         if (e.error) return `<span class="small" role="alert"><span class="st bad">✖ ${esc(e.error)}</span> <button class="linkbtn small" onclick="UI.evLoad('${kind}', ${k}, 0)">Try again</button></span>`;
+        if (e.stored) return `<span class="tiny muted" title="Kept from an earlier look-up (by anyone); each finding shows when it was taken">✓ Qualys evidence kept, newest ${esc(new Date(e.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span><button class="linkbtn small" onclick="UI.evLoad('${kind}', ${k}, 1)">${ic('b-arrows-clockwise')} Ask Qualys now</button>`;
         const t = new Date(e.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
         return `<span class="tiny muted" title="Evidence is as of each machine's last Qualys scan">✓ Qualys evidence from ${t}${e.cached ? ' (kept)' : ''}${e.more ? ' · first 1,000 machines' : ''}</span><button class="linkbtn small" onclick="UI.evLoad('${kind}', ${k}, 1)" title="Ask Qualys again (when the answer is over 10 minutes old)">Refresh</button>`;
     },
-    async evLoad(kind, arg, refresh) {
-        const key = kind + ':' + arg; this.ev[key] = { loading: true }; this.evRepaint(kind);
-        const q = new URLSearchParams(kind === 'm' ? { machine: arg } : { qids: arg, team: this.team }); if (refresh) q.set('refresh', '1');
+    async evLoad(kind, arg, refresh, stored) {
+        const key = kind + ':' + arg; if (!stored) { this.ev[key] = { loading: true }; this.evRepaint(kind); }
+        const q = new URLSearchParams(kind === 'm' ? { machine: arg } : { qids: arg, team: this.team }); if (refresh) q.set('refresh', '1'); if (stored) q.set('stored', '1');
         try {
             const r = await fetch('api/q/evidence?' + q, { headers: { 'X-Requested-With': 'portal' } });
             const j = await r.json().catch(() => ({ error: `The server answered ${r.status}` }));
-            this.ev[key] = j.error ? { error: j.error } : j;
-        } catch (e) { this.ev[key] = { error: 'Could not reach the server' }; }
+            this.ev[key] = j.error ? (stored ? { stored: true, by: {} } : { error: j.error }) : j;
+        } catch (e) { this.ev[key] = stored ? { stored: true, by: {} } : { error: 'Could not reach the server' }; }
+        if (stored) this.ev[key]._t = Date.now();
+        if (stored && !Object.keys(this.ev[key].by || {}).length) return;      // nothing kept: the page stays as it is
         this.evRepaint(kind);
     },
     evRepaint(kind) { if (kind === 'm' && document.getElementById('inv-open') && this._inv) this.invPaint(); else this.render(); },
     // the evidence for one machine and the QIDs of one row: [{ qid, rows: [{port, proto, status, last, text, cut}] }]
     evFor(kind, arg, name, qids) {
         const e = this.ev[kind + ':' + arg]; if (!e || !e.by) return null;
-        const m = e.by[name]; if (!m) return [];
-        return (qids || []).map(String).filter(q => m.d[q]).map(q => ({ qid: q, rows: m.d[q], scan: m.scan }));
+        const m = e.by[name]; if (!m) return e.stored ? null : [];      // kept evidence: nothing kept for this one is not 'not found'
+        return (qids || []).map(String).filter(q => m.d[q]).map(q => ({ qid: q, rows: m.d[q], scan: m.scan, at: m.ats ? m.ats[q] : null }));
     },
     evHTML(items, cell) {
         if (items === null) return '';
         if (!items.length) return cell ? '<span class="tiny muted">– not in Qualys’s answer</span>' : '';
         const n = items.reduce((a, x) => a + x.rows.length, 0);
         return `<details class="ev" onclick="event.stopPropagation()"><summary>${ic('b-magnifying-glass')} What Qualys found${n > 1 ? ` (${fmtNum(n)})` : ''}</summary>${items.map(x => x.rows.map(r =>
-            `<div class="tiny t2">QID ${esc(x.qid)}${r.port ? ` · port ${esc(r.port)}/${esc(r.proto)}` : ''} · last found ${esc(String(r.last).slice(0, 10))}</div><div class="evtxt">${esc(r.text || '(Qualys gave no detail for this finding)')}${r.cut ? '\n… (cut short)' : ''}</div>`).join('')).join('')}</details>`;
+            `<div class="tiny t2">QID ${esc(x.qid)}${r.port ? ` · port ${esc(r.port)}/${esc(r.proto)}` : ''} · last found ${esc(String(r.last).slice(0, 10))}${x.at ? ` · taken ${esc(new Date(x.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}` : ''}</div><div class="evtxt">${esc(r.text || '(Qualys gave no detail for this finding)')}${r.cut ? '\n… (cut short)' : ''}</div>`).join('')).join('')}</details>`;
     },
     evPlain(items) { return !items ? '' : items.map(x => x.rows.map(r => (items.length > 1 || x.rows.length > 1 ? `QID ${x.qid}${r.port ? ' port ' + r.port : ''}: ` : '') + (r.text || '')).join('\n')).join('\n'); },
     // the machine page's Red Hat Insights tab

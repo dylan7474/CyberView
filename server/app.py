@@ -37,7 +37,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.63.1"
+VERSION = "4.64.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -173,7 +173,7 @@ def migrate(wait_seconds=90):
     while True:
         try:
             with conn_ctx() as c, c.cursor() as cur:
-                for stmt in SCHEMA + [automox.SCHEMA, qualys.SCHEMA, eol.SCHEMA, redhat.SCHEMA, msrc.SCHEMA, epss.SCHEMA, kev.SCHEMA, insights.SCHEMA]:
+                for stmt in SCHEMA + [automox.SCHEMA, qualys.SCHEMA, qualys.EV_SCHEMA, eol.SCHEMA, redhat.SCHEMA, msrc.SCHEMA, epss.SCHEMA, kev.SCHEMA, insights.SCHEMA]:
                     cur.execute(stmt)
             return
         except pymysql.err.OperationalError:
@@ -243,7 +243,8 @@ def _startup():
     insights.init(conn_ctx, audit)
     epss.init(conn_ctx, audit)
     kev.init(conn_ctx, audit)
-    threading.Thread(target=q_warm_loop, daemon=True).start()     # v4.46: the saved model's lists ready before anyone asks
+    threading.Thread(target=q_warm_loop, daemon=True).start()
+    threading.Thread(target=_tev_backfill_loop, daemon=True, name="tev-backfill").start()     # v4.64     # v4.46: the saved model's lists ready before anyone asks
 
 
 # ------------------------------------------------------------------ users, sessions, roles
@@ -331,6 +332,8 @@ def required_role(method, path):
         return "admin"
     if method == "DELETE":
         return "admin"
+    if method == "POST" and re.fullmatch(r"/api/tasks/[^/]+/evidence", path):
+        return "viewer"           # v4.64 the assignee refreshes their own task's evidence (the handler checks who)
     if path in ("/api/whoami", "/api/logout", "/api/me/password") or method in ("GET", "HEAD"):
         return "viewer"
     return "editor"
@@ -1058,15 +1061,90 @@ def q_eol(team: str = "ALL", at: str = ""):
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
+def _evd_save(by, at_ms, purge=()):
+    """v4.64 keep evidence: by = {machine: {host, scan, d}}. purge = [(machine or None, qids or None)] that were asked in
+    full: kept rows for them that this answer no longer has are dropped (no longer open in Qualys)."""
+    docs = qualys.ev_docs(by, at_ms)
+    with conn_ctx() as c, c.cursor() as cur:
+        for x in docs:
+            cur.execute("REPLACE INTO qx_evidence (machine, qid, at, doc) VALUES (%s,%s,%s,%s)", (x["m"][:255], x["q"][:20], x["at"], json.dumps(x, separators=(",", ":"), ensure_ascii=False)))
+        keep = {(x["m"], x["q"]) for x in docs}
+        for m, qs in purge:
+            if m and qs:
+                cur.execute("SELECT machine, qid FROM qx_evidence WHERE machine=%s AND qid IN (" + ",".join(["%s"] * len(qs)) + ")", (m, *qs))
+            elif m:
+                cur.execute("SELECT machine, qid FROM qx_evidence WHERE machine=%s", (m,))
+            elif qs:
+                cur.execute("SELECT machine, qid FROM qx_evidence WHERE qid IN (" + ",".join(["%s"] * len(qs)) + ")", tuple(qs))
+            else:
+                continue
+            for mm, qq in cur.fetchall():
+                if (mm, qq) not in keep:
+                    cur.execute("DELETE FROM qx_evidence WHERE machine=%s AND qid=%s", (mm, qq))
+    return docs
+
+
+def _evd_load(machines=None, qids=None):
+    """Kept evidence docs for these machines and/or QIDs."""
+    w, a = [], []
+    if machines is not None:
+        machines = list(machines)[:5000]
+        if not machines:
+            return []
+        w.append("machine IN (" + ",".join(["%s"] * len(machines)) + ")"); a += machines
+    if qids is not None:
+        qids = [str(q) for q in qids][:200]
+        if not qids:
+            return []
+        w.append("qid IN (" + ",".join(["%s"] * len(qids)) + ")"); a += qids
+    with conn_ctx() as c, c.cursor() as cur:
+        cur.execute("SELECT doc FROM qx_evidence" + (" WHERE " + " AND ".join(w) if w else ""), tuple(a))
+        return [json.loads(d) for (d,) in cur.fetchall()]
+
+
+def _open_pairs(D, now):
+    """(machine, qid) of every open finding now: kept evidence for anything else is not shown."""
+    found, reg, ex = _q_ann(D, now)
+    return {(d["asset"], str(d["qid"])) for d in found}
+
+
+def _ev_ctx():
+    """(D, open pairs) for kept evidence; (None, None) while the server cannot work the findings out yet (no KEV list,
+    say): then everything kept is shown unfiltered rather than nothing."""
+    try:
+        with conn_ctx() as c, c.cursor() as cur:
+            now, D, A, base, upd = _q_ctx(cur, "")
+        return D, _open_pairs(D, now)
+    except HTTPException:
+        return None, None
+
+
 def _ev_match(D, hosts):
     sfx = (D["org"].get("domainSuffixes") if isinstance(D["org"].get("domainSuffixes"), list) else [".local"])
     return qualys.match_hosts([r for r in D["register"] if isinstance(r, dict)], hosts, lambda n: work.norm_name(n, sfx))
 
 
 @app.get("/api/q/evidence")
-def q_evidence(request: Request, machine: str = "", qids: str = "", team: str = "ALL", refresh: int = 0):
+def q_evidence(request: Request, machine: str = "", qids: str = "", team: str = "ALL", refresh: int = 0, stored: int = 0):
     """v4.60 What Qualys found for each open finding (its RESULTS text), asked of Qualys when someone looks: for one machine
-    (every open finding on it) or one fix (its QIDs on every machine of the team). Read-only; kept 4 hours."""
+    (every open finding on it) or one fix (its QIDs on every machine of the team). Read-only. v4.64: every answer is kept
+    (qx_evidence) and stored=1 gives what is kept, without asking Qualys."""
+    if stored:
+        want_q = [q for q in re.split(r"[\s,]+", qids) if q.isdigit()][:200]
+        D, opn = _ev_ctx()
+        if machine:
+            docs = _evd_load(machines=[machine], qids=want_q or None)
+        elif want_q:
+            docs = _evd_load(qids=want_q)
+            if team != "ALL" and D:
+                ok = {r.get("normalizedName") for r in D["register"] if isinstance(r, dict) and r.get("owner") == team}
+                docs = [x for x in docs if x["m"] in ok]
+        else:
+            return JSONResponse({"error": "Say which machine or which QIDs", "kind": "data"}, status_code=400)
+        by = qualys.ev_by(docs, opn)
+        out = {"at": max([x["at"] for x in by.values()] or [0]), "stored": True, "cached": True, "more": False, "machine": machine, "qids": want_q,
+               "by": by, "unmatched": 0, "configured": qualys.configured()}
+        return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
     if not qualys.configured():
         return JSONResponse({"error": "The Qualys connection is not set up on this server, so evidence cannot be asked for.", "kind": "setup"}, status_code=503)
     try:
@@ -1090,6 +1168,18 @@ def q_evidence(request: Request, machine: str = "", qids: str = "", team: str = 
         res, at, cached, more = qualys.evidence(refresh=bool(refresh), **args)
     except qualys.QxError as e:
         return JSONResponse({"error": str(e), "kind": e.kind}, status_code=503 if e.kind == "setup" else 429 if e.kind == "rate" else 502)
+    if not cached:                 # v4.64 keep it for everyone (and drop what Qualys no longer lists, when the answer is whole)
+        allby = {}
+        for hid, x in res.items():
+            n = m.get(hid)
+            if n:
+                e = allby.setdefault(n, {"host": hid, "scan": x["scan"], "d": {}})
+                for q, rows in x["d"].items():
+                    e["d"].setdefault(q, []).extend(rows)
+        try:
+            _evd_save(allby, at * 1000, [] if more else [(machine, want_q or None)] if machine else [(None, want_q)])
+        except Exception as e:
+            print(f"[evidence] could not keep it: {e}", flush=True)
     team_ok = None if team == "ALL" else {r.get("normalizedName") for r in D["register"] if isinstance(r, dict) and r.get("owner") == team}
     by = {}
     for hid, x in res.items():
@@ -2115,10 +2205,17 @@ def _tev_take(t, why, user):
     try:
         doc = qualys.task_evidence(t, m, lambda h, q: qualys.evidence(host_ids=h, qids=q, refresh=True), why, user)
     except qualys.QxError as e:
+        if why == "backfill":
+            raise                  # not kept: the next round tries again
         doc = {"at": int(time.time() * 1000), "why": why, "assignee": t.get("assignee") or "", "by": user, "error": str(e), "kind": e.kind}
         old = _tev_get(t["id"])
         if old and old.get("machines"):
             doc = {**old, "error": str(e), "kind": e.kind, "failedAt": doc["at"]}       # keep what was taken before
+    if doc.get("machines") and not doc.get("error"):
+        try:                       # v4.64 shared with the fix and machine pages
+            _evd_save(doc["machines"], doc["at"], [(n, doc.get("qids") or None) for n in qualys.task_todo(t) if n not in (doc.get("missing") or [])])
+        except Exception as e:
+            print(f"[task-evidence] could not keep it: {e}", flush=True)
     with conn_ctx() as c, c.cursor() as cur:
         cur.execute("REPLACE INTO qualys (kind, k, doc) VALUES ('tev', %s, %s)", (t["id"][:80], json.dumps(doc, separators=(",", ":"))))
         audit(cur, user, "task-evidence", f"{t['id']} ({why})" + (" failed: " + doc["error"] if doc.get("error") else ""))
@@ -2159,21 +2256,40 @@ def _task_doc(task_id):
 
 @app.get("/api/tasks/{task_id}/evidence")
 def task_evidence_get(task_id: str):
-    """The Qualys evidence kept with a task (null when none was taken), and whether it is being taken now."""
+    """The Qualys evidence for a task's machines still to fix and its QIDs: the newest of what was taken for the task
+    (when assigned, or Refresh) and what anyone asked for on the fix or machine pages (v4.64), open findings only."""
     with _tev_lock:
         running = task_id in _tev_running
-    return {"evidence": _tev_get(task_id), "running": running, "configured": qualys.configured()}
+    own, t = _tev_get(task_id), _task_doc(task_id)
+    ev = own
+    if t:
+        todo, qids = qualys.task_todo(t), qualys.task_qids(t)
+        docs = _evd_load(machines=todo, qids=qids) if todo and qids else []
+        if own and own.get("machines"):
+            docs += qualys.ev_docs(own["machines"], own["at"])
+        if docs:
+            by = qualys.ev_by(docs, _ev_ctx()[1])
+            newest = max([x["at"] for x in by.values()] or [0])
+            ev = {**(own or {"why": "stored", "assignee": t.get("assignee") or "", "by": "", "qids": qids, "asked": len(todo)}),
+                  "machines": by, "at": max(newest, (own or {}).get("at") or 0), "ownAt": (own or {}).get("at"),
+                  "missing": (own or {}).get("missing") or []}
+            if own and newest > (own.get("at") or 0):
+                ev["newer"] = newest           # someone asked Qualys since: their answer is shown
+    return {"evidence": ev, "running": running, "configured": qualys.configured()}
 
 
 @app.post("/api/tasks/{task_id}/evidence")
 def task_evidence_refresh(task_id: str, request: Request):
-    """Take the task's evidence again now (editors). Waits for Qualys (usually a few seconds)."""
+    """Take the task's evidence again now (editors, and a viewer the task is assigned to). Waits for Qualys (a few seconds)."""
     user = current_user(request)
-    if not qualys.configured():
-        return JSONResponse({"error": "The Qualys connection is not set up on this server, so evidence cannot be asked for.", "kind": "setup"}, status_code=503)
     t = _task_doc(task_id)
     if not t:
         raise HTTPException(404, "No such task")
+    u = getattr(request.state, "user", None) or {}
+    if u.get("role") == "viewer" and not u.get("open") and (t.get("assignee") or "") != user:
+        return JSONResponse({"error": "Only editors, or the person the task is assigned to, can refresh its evidence", "kind": "role"}, status_code=403)
+    if not qualys.configured():
+        return JSONResponse({"error": "The Qualys connection is not set up on this server, so evidence cannot be asked for.", "kind": "setup"}, status_code=503)
     if not qualys.task_qids(t):
         return JSONResponse({"error": "This task has no QIDs, so there is no Qualys evidence to take.", "kind": "data"}, status_code=400)
     with _tev_lock:
@@ -2185,7 +2301,53 @@ def task_evidence_refresh(task_id: str, request: Request):
     finally:
         with _tev_lock:
             _tev_running.discard(task_id)
-    return {"evidence": doc, "running": False, "configured": True}
+    return task_evidence_get(task_id)
+
+
+# v4.64 open, assigned tasks with no evidence yet (assigned before v4.63, say) get it taken once, a few at a time, leaving
+# most of the evidence allowance to people
+TEV_BACKFILL_PER_ROUND, TEV_BACKFILL_EVERY = 5, 900
+
+
+def _tev_backfill_once():
+    if not qualys.configured():
+        return 0
+    with conn_ctx() as c, c.cursor() as cur:
+        cur.execute("SELECT doc FROM records WHERE collection=%s", (TASKS,))
+        tasks = [json.loads(d) for (d,) in cur.fetchall()]
+        cur.execute("SELECT k FROM qualys WHERE kind='tev'")
+        have = {k for (k,) in cur.fetchall()}
+    n = 0
+    for t in tasks:
+        if n >= TEV_BACKFILL_PER_ROUND:
+            break
+        if t.get("id") in have or not t.get("assignee") or t.get("status") in CLOSED_STATUSES or not qualys.task_qids(t) or not qualys.task_todo(t):
+            continue
+        with _tev_lock:
+            if t["id"] in _tev_running:
+                continue
+            _tev_running.add(t["id"])
+        try:
+            _tev_take(t, "backfill", "system")
+            n += 1
+        except Exception as e:
+            print(f"[task-evidence] backfill {t.get('id')}: {e}", flush=True)
+            break
+        finally:
+            with _tev_lock:
+                _tev_running.discard(t["id"])
+        time.sleep(20)
+    return n
+
+
+def _tev_backfill_loop():
+    time.sleep(180)
+    while True:
+        try:
+            _tev_backfill_once()
+        except Exception as e:
+            print(f"[task-evidence] backfill: {e}", flush=True)
+        time.sleep(TEV_BACKFILL_EVERY)
 
 
 @app.post("/api/tasks/{task_id}/comments")

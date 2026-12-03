@@ -860,6 +860,44 @@ def record_rules(recs):
     return [{"dead": ag(x) and days(newest_ag.get(x["n"], ""), x.get("scan")) > DEAD_DAYS, "old": days(newest.get(x["n"], ""), x.get("scan")) > OLD_DAYS} for x in recs]
 
 
+# v4.64 every piece of evidence anyone asks for is kept, per machine and QID (newest wins), so it is shared by the fix,
+# machine and task pages and survives a restart. A finding no longer open is dropped (when asked again, or when read).
+EV_SCHEMA = """CREATE TABLE IF NOT EXISTS qx_evidence (
+    machine VARCHAR(255) NOT NULL,
+    qid VARCHAR(20) NOT NULL,
+    at BIGINT NOT NULL,
+    doc MEDIUMTEXT NOT NULL,
+    PRIMARY KEY (machine, qid),
+    KEY qid (qid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"""
+
+
+def ev_docs(by, at_ms):
+    """{machine: {host, scan, d: {qid: rows}}} -> [{m, q, at, host, scan, rows}] to keep."""
+    return [{"m": m, "q": str(q), "at": int(at_ms), "host": str(x.get("host") or ""), "scan": x.get("scan") or "", "rows": rows}
+            for m, x in by.items() for q, rows in (x.get("d") or {}).items() if rows]
+
+
+def ev_by(docs, open_pairs=None):
+    """Kept docs (and any fresher answers, as docs) -> {machine: {host, scan, at, d: {qid: rows}, ats: {qid: at}}}, the newest
+    per machine and QID; pairs not in open_pairs (when given) are left out."""
+    best = {}
+    for x in docs:
+        k = (x["m"], str(x["q"]))
+        if open_pairs is not None and k not in open_pairs:
+            continue
+        if k not in best or x["at"] > best[k]["at"]:
+            best[k] = x
+    out = {}
+    for (m, q), x in best.items():
+        e = out.setdefault(m, {"host": x.get("host", ""), "scan": x.get("scan", ""), "at": 0, "d": {}, "ats": {}})
+        e["d"][q] = x["rows"]
+        e["ats"][q] = x["at"]
+        if x["at"] >= e["at"]:
+            e["at"], e["host"], e["scan"] = x["at"], x.get("host", ""), x.get("scan", "")
+    return out
+
+
 # v4.63 Qualys evidence taken for a task when it is assigned (or re-assigned), kept with the task (qualys kind 'tev')
 TASK_DONE = ("fixed", "verified", "excluded", "moved")
 

@@ -50,5 +50,16 @@ check("nothing asked when no machine is in the last sync", calls == [] and d2["m
 d3 = qualys.task_evidence(T(assignee="ann", source={"kind": "os"}), {"h1": "a"}, fetch)
 check("nothing asked when the task has no QIDs", calls == [] and d3.get("note") == "no QIDs", d3)
 
+# v4.64 kept evidence: newest per machine and QID wins; findings no longer open are left out
+old = qualys.ev_docs({"a": {"host": "h1", "scan": "s1", "d": {"100": [{"text": "old"}], "200": [{"text": "kept"}]}}}, 1000)
+new = qualys.ev_docs({"a": {"host": "h1", "scan": "s2", "d": {"100": [{"text": "new"}]}}, "b": {"host": "h2", "scan": "", "d": {"100": []}}}, 2000)
+check("kept: one doc per machine and QID; an empty answer is not kept", sorted((x["m"], x["q"]) for x in old + new) == [("a", "100"), ("a", "100"), ("a", "200")])
+by = qualys.ev_by(old + new)
+check("kept: the newest per machine and QID wins, the rest stays", by["a"]["d"]["100"][0]["text"] == "new" and by["a"]["d"]["200"][0]["text"] == "kept"
+      and by["a"]["ats"] == {"100": 2000, "200": 1000} and by["a"]["at"] == 2000 and by["a"]["scan"] == "s2", by)
+check("kept: the order they come in does not matter", qualys.ev_by(new + old) == by)
+by2 = qualys.ev_by(old + new, {("a", "200")})
+check("kept: a finding no longer open is not shown", list(by2["a"]["d"]) == ["200"], by2)
+
 print("\n%d failed" % fails if fails else "\nall passed")
 sys.exit(1 if fails else 0)

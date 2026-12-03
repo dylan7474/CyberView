@@ -165,6 +165,28 @@
           if (/Known exploited only|Overdue only/.test(document.getElementById('page').innerText)) bad.push('old filter bar still there');
           out.workFilters = bad.length ? bad.join('; ') : `ok (${combos.length} filter sets, ${all.rows.length} fixes)`;
         }
+        // v4.59 End of life report: the server's EOL software (/api/q/eol) = the classic page's way from the findings in the
+        // browser; tiles, OS releases and machines to act on the same both ways; for every team; CSV whole; tile filters
+        { const bad = [], sum = (E) => ({ b: [0, 1, 2, 4].map(b => E.rows.filter(x => x.life.bucket === b).length).join('/'), sw: E.sw.map(x => x.qid + ':' + [...x.assets].sort().join(',')).sort().join('|'),
+              fam: E.famList.map(f => f.os + ':' + f.n + ':' + f.life.bucket).join('|'), act: E.rows.filter(x => UI.ecol('problem', x) !== '–').map(x => x.r.normalizedName + ':' + UI.ecol('problem', x)).sort().join('|'), hid: E.hidden, swm: E.swBy.size });
+          let nsw = 0;
+          for (const t of ['ALL', ...OrgSettings.teams()]) {
+            UI.team = t; const lean = await UI.eolData(); (window._eolLean = window._eolLean || {})[t] = sum(lean); nsw += lean.sw.length;
+          }
+          // the classic way downloads every finding: goldenEolCompare does it after the request checks
+          window._eolSum = sum;
+          UI.team = 'ALL'; try { UI.mfAll().eol = {}; } catch (e) { } UI.view = 'eol'; await UI.render();
+          const E = UI._eol, act = E.rows.filter(x => UI.ecol('problem', x) !== '–');
+          if (document.querySelectorAll('#page th .fbtn').length !== 10) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾');
+          { const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.eolCsv(); } finally { UI.download = dl; }
+            const n = got[0] ? got[0].replace(/^\ufeff/, '').trim().split(/\r?\n/).length - 1 : -1; if (n !== act.length) bad.push(`CSV ${n} of ${act.length}`); }
+          const W = EolDates.BUCKETS; UI.eolTile('support', [W[0].word]); await new Promise(r => setTimeout(r, 300)); await UI.render();
+          if (UI._elist.length !== UI._eol.rows.filter(x => x.life.bucket === 0).length) bad.push(`unsupported tile lists ${UI._elist.length}`);
+          UI.mfClear('eol'); await new Promise(r => setTimeout(r, 300));
+          if (/hardware/i.test([...document.querySelectorAll('#page h2')].map(h => h.innerText).join(' '))) bad.push('hardware section shown');
+          UI.go('work'); await new Promise(r => setTimeout(r, 300));
+          out.eol = bad.length ? bad.join('; ') : `ok (${E.rows.length} machines, ${act.length} to act on, ${nsw} EOL software rows over all teams)`;
+        }
         // v4.58 risk acceptance on the new site: accept one fix on one machine, the server's Work list drops exactly its findings,
         // the Accepted risks page lists it in force; revoke and the numbers come back; a whole-machine one sets riskStatus and back
         { const bad = [], sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -217,12 +239,26 @@
           UI.mfSet('task', 'status', null); await new Promise(r => setTimeout(r, 300)); await UI.render();
           if (rows() !== L.length) bad.push(`all statuses: ${rows()} of ${L.length}`);
           if (document.querySelectorAll('#page th .fbtn').length !== 9) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾');
+          // v4.59 a ▾ list keeps every value even when the other filters leave no row (it came up empty before)
+          UI.mfSet('task', 'status', { vals: ['Cancelled'] }); await new Promise(r => setTimeout(r, 200)); await UI.render();
+          UI.mfOpen('task', 'team', document.querySelector('#page th:nth-child(4) .fbtn') || document.body);
+          const teamVals = document.querySelectorAll('#mfpop .vals label').length; UI.mfClose();
+          if (teamVals !== new Set(L.map(t => t.team || 'Unknown')).size) bad.push(`Team ▾ shows ${teamVals} values with no row left`);
+          UI.mfOpen('task', 'status', document.querySelector('#page th:nth-child(3) .fbtn') || document.body);
+          const stVals = document.querySelectorAll('#mfpop .vals label').length; UI.mfClose();
+          if (stVals < RemediationService.STATUSES.length) bad.push(`Status ▾ shows ${stVals} of ${RemediationService.STATUSES.length} statuses`);
+          UI.mfSet('task', 'status', null); await new Promise(r => setTimeout(r, 200)); await UI.render();
           { const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.taskCsv(); } finally { UI.download = dl; }
             const n = got[0] ? got[0].replace(/^\ufeff/, '').trim().split(/\r?\n/).length - 1 : -1; if (n !== L.length) bad.push(`CSV ${n} of ${L.length}`); }
           const tm = L[0] && L[0].team; if (tm) { UI.team = tm; UI.task.view = 'team'; await UI.render(); if (rows() !== L.filter(t => t.team === tm).length) bad.push(`${tm}'s view ${rows()}`); UI.team = 'ALL'; UI.task.view = 'all'; }
           if (L[0]) { await UI.openTask(L[0].id); const pt = document.getElementById('page').innerText, pr = RemediationService.progress(L[0]);
             if (!location.hash.startsWith('#task/') || !new RegExp('Machines \\(' + pr.total + '\\)').test(pt)) bad.push('task page: ' + pt.slice(0, 120));
-            if (UI.canEdit && document.querySelectorAll('#page .tk-state').length + document.querySelectorAll('#page td .small').length < 1) bad.push('no machine states'); }
+            if (UI.canEdit && document.querySelectorAll('#page .tk-state').length + document.querySelectorAll('#page td .small').length < 1) bad.push('no machine states');
+            // v4.59 the machine views: Still to fix (default) + Fixed + Left out = All
+            const seg = [...document.querySelectorAll('#page .seg button')].map(b => +(b.querySelector('.mono') || { textContent: 'NaN' }).textContent.replace(/,/g, ''));
+            const live = (L[0].assets || []).filter(a => !RemediationService.gone(L[0], a)), todo = live.filter(a => !['fixed', 'verified', 'excluded', 'moved'].includes(a.state)).length;
+            if (seg.length !== 4 || seg[0] + seg[1] + seg[2] !== seg[3] || seg[0] !== todo) bad.push('machine views ' + seg.join('/'));
+            if (document.querySelectorAll('#page tbody tr.click').length !== todo) bad.push(`opens with ${document.querySelectorAll('#page tbody tr.click').length} machines, ${todo} still to fix`); }
           UI.mfClear('task'); try { localStorage.removeItem('cyberview.new.mfilter'); UI.mach.f = null; } catch (e) { }
           UI.go('work'); await new Promise(r => setTimeout(r, 300));
           out.tasks = bad.length ? bad.join('; ') : `ok (${L.length} tasks, ${O.length} open, tiles ${Object.values(want).join('/')})`;
@@ -374,6 +410,19 @@
         return out;
     };
     // ...then the same Work lists worked out in this browser (the old full path), row by row
+    // v4.59 the End of life report's server answer = the classic page's way from every finding in the browser, per team.
+    // Run last: it downloads every finding, which the request checks must not see.
+    window.goldenEolCompare = async function () {
+        const bad = [], ld = UI.load;
+        UI.load = async () => ({ lean: false });
+        try {
+            for (const [t, a] of Object.entries(window._eolLean || {})) {
+                UI.team = t; const b = window._eolSum(await UI.eolData());
+                for (const k of Object.keys(a)) if (a[k] !== b[k]) bad.push(`${t} ${k}: server ${String(a[k]).slice(0, 80)} / browser ${String(b[k]).slice(0, 80)}`);
+            }
+        } finally { UI.load = ld; UI.team = 'ALL'; }
+        return bad.length ? bad.join('; ') : `ok (${Object.keys(window._eolLean || {}).length} teams)`;
+    };
     window.goldenLeanCompare = async function () {
         const row = (x) => `${x.key}|P${x.p}|${x.machines.size}|${x.due && isFinite(x.due) ? Math.round(x.due) : 0}`, out = {};
         UI.forceFull = true;

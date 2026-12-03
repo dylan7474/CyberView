@@ -7,6 +7,7 @@ open ("setup mode", everyone is an administrator) so the first administrator can
 """
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
@@ -35,7 +36,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.58.0"
+VERSION = "4.59.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -1011,6 +1012,42 @@ def q_machine(name: str, model: str = "", at: str = "", fixed: int = -1):
     auto = {str(t).lower() for t in (D["statusStored"].get("automoxTeams") or [So.get("mainTeam") or (So["teams"][0] if So.get("teams") else "Unknown")])}
     seen = work.missing_for(r, D["scans"], A, A["match"] if A else {}, D["statusStored"], auto, now)
     out = {"at": now, "updating": upd, "preset": M["preset"], "machine": r, "findings": len(items), "rows": [work.row_out(g) for g in G], "automox": A is not None, "device": dev, "seen": seen, **extra}
+    return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+_EOL_TITLE = re.compile(r"^EOL/Obsolete", re.I)
+
+
+def _plain(t):
+    """The page's plain(): HTML tags out, entities read, spaces tidied."""
+    t = re.sub(r"<\s*(p|br)\s*/?>", "\n", str(t or ""), flags=re.I)
+    t = html.unescape(re.sub(r"<[^>]+>", "", t))
+    return re.sub(r"\n\s*\n+", "\n", re.sub(r"[ \t]+", " ", t)).strip()
+
+
+@app.get("/api/q/eol")
+def q_eol(team: str = "ALL", at: str = ""):
+    """v4.59 the End of Life report's software part (the classic End of Life page, section 3): open findings of QIDs titled
+    "EOL/Obsolete ..." on the team's live machines, risk-accepted machines left out (counted in `hidden`), as the classic page
+    works it out from the findings. The OS part needs no findings: the page works it out from the register and the dates."""
+    with conn_ctx() as c, c.cursor() as cur:
+        now, D, A, base, upd = _q_ctx(cur, at)
+    found, reg, ex = _q_ann(D, now)
+    live = [r for r in D["register"] if isinstance(r, dict) and r.get("status") != "Retired" and (team == "ALL" or r.get("owner") == team)]
+    acc = {r.get("normalizedName") for r in live if rules.machine_accepted(r, ex)}
+    names = {r.get("normalizedName") for r in live} - acc
+    by = {}
+    for d in found:
+        q = D["qmap"].get(d["qid"]) or {}
+        if d["asset"] in names and _EOL_TITLE.match(str(q.get("title") or "")):
+            by.setdefault(d["qid"], set()).add(d["asset"])
+    sw = []
+    for qid, assets in by.items():
+        t = str((D["qmap"].get(qid) or {}).get("title") or "")
+        sw.append({"qid": qid, "title": re.sub(r"\s+Detected$", "", re.sub(r"^EOL/Obsolete (Software|Operating System):\s*", "", _plain(t), flags=re.I), flags=re.I),
+                   "os": bool(re.search("Operating System", t, re.I)), "assets": sorted(assets)})
+    sw.sort(key=lambda x: (-len(x["assets"]), x["title"].lower()))
+    out = {"at": now, "updating": upd, "team": team, "sw": sw, "hidden": len(acc), "accepted": sorted(acc)}
     return Response(json.dumps(out, separators=(",", ":"), ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "no-store"})
 
 

@@ -375,7 +375,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.58.0"></script>
+<script src="app.js?v=4.59.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -597,7 +597,7 @@ const UI = {
         if (this._skipHash === h) { this._skipHash = null; return; }          // openFix / openMachine drew it already
         const m = h.match(/^(fix|machine|task)\/(.+)$/);                     // v4.52: a fix or a machine, full page (v4.57 a task)
         if (m) { this.view = m[1]; try { this.arg = decodeURIComponent(m[2]); } catch (e) { this.arg = m[2]; } this.render(); return; }
-        const v0 = h === 'home' ? 'work' : ['data', 'machines', 'model', 'work', 'cve', 'tasks', 'accepted'].includes(h) ? h : 'work';
+        const v0 = h === 'home' ? 'work' : ['data', 'machines', 'model', 'work', 'cve', 'tasks', 'accepted', 'eol', 'eoldates'].includes(h) ? h : h === 'reports' ? 'eol' : 'work';
         const v = this.SETUP.includes(v0) && !this.isAdmin ? 'work' : v0;          // v4.50: Setup is for administrators
         if (v !== v0) StorageService.toast('Setup is for administrators: ask one to change the data sources, machines or priority model.');
         this.view = v; this.render();
@@ -738,7 +738,7 @@ const UI = {
     // v4.50: the Work list is the front page; CVEs beside it; Setup (Data, Machines, Priority model) for administrators only,
     // as the classic site's Organisation setup. One job per page.
     get isAdmin() { const me = StorageService.me; return StorageService.mode !== 'server' || !!(me && (me.role === 'admin' || me.open)); },
-    SETUP: ['data', 'machines', 'model'],
+    SETUP: ['data', 'machines', 'model', 'eoldates'],
     paintSteps() {
         let gapN = 0; try { gapN = this.gaps().total; } catch (e) { }
         let badN = 0; try { badN = (this._health || []).filter(r => r.warn).length; } catch (e) { }
@@ -748,6 +748,7 @@ const UI = {
             + tab('cve', 'CVEs', 'On our machines?', 'd-target', null, this.view === 'cve')
             + tab('tasks', 'Tasks', 'Who is fixing what?', 'b-list-checks', this._myOver ? [this._myOver, this._myOver + ' of my tasks overdue'] : null, this.view === 'tasks' || this.view === 'task')
             + tab('accepted', 'Accepted risks', 'Still the right call?', 'b-check-circle', this._raDue ? [this._raDue, this._raDue + ' expired or expiring within 30 days'] : null, this.view === 'accepted')
+            + tab('eol', 'Reports', 'End of life', 'd-calendar-x', null, this.REPORTS.includes(this.view))
             + (this.isAdmin ? `<span class="arrow" aria-hidden="true" style="opacity:.35">|</span>` + tab(setupOn ? this.view : 'data', 'Setup', 'Data, machines, priorities', 'd-sliders-horizontal', setupN ? [setupN, `${badN ? badN + ' data source(s) to check, ' : ''}${gapN} machine(s) to put right`] : null, setupOn) : '');
         { const bar = document.getElementById('steps'), on = bar.querySelector('.step.on');      // on a phone, bring the current step into view
           if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = Math.max(0, on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2); }
@@ -780,7 +781,7 @@ const UI = {
         if (!this.saved) return;          // not started yet (a sync finishing during the first load)
         this.paintSteps();
         const el = document.getElementById('page'), seq = ++this.seq;
-        const V = { data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork, cve: this.vCve, fix: this.vFix, machine: this.vMachine, tasks: this.vTasks, task: this.vTask, accepted: this.vAccepted }[this.view];
+        const V = { data: this.vData, machines: this.vMachines, model: this.vModel, work: this.vWork, cve: this.vCve, fix: this.vFix, machine: this.vMachine, tasks: this.vTasks, task: this.vTask, accepted: this.vAccepted, eol: this.vEol, eoldates: this.vEolDates }[this.view];
         try {
             if (!this.data || this.data.team !== this.team) el.innerHTML = '<p class="loading">Working it out…</p>';
             const html = await V.call(this);
@@ -798,7 +799,7 @@ const UI = {
     // ---------- Home: where things stand, one tile per step
     // v4.50: Setup's own tabs (administrators): the three pages, and the rest of the organisation setup on the classic site
     setupTabs() {
-        const t = [['data', 'Data', 'Is it fresh?', 'd-cloud-arrow-down'], ['machines', 'Machines', 'Is it right?', 'd-funnel'], ['model', 'Priority model', 'What matters?', 'd-sliders-horizontal']];
+        const t = [['data', 'Data', 'Is it fresh?', 'd-cloud-arrow-down'], ['machines', 'Machines', 'Is it right?', 'd-funnel'], ['model', 'Priority model', 'What matters?', 'd-sliders-horizontal'], ['eoldates', 'End-of-life dates', 'Our own', 'd-calendar-x']];
         return `<div class="row mb" role="tablist" aria-label="Setup">${t.map(([v, l, q, icn]) => `<button class="btn ${this.view === v ? 'primary' : ''}" role="tab" aria-selected="${this.view === v}" onclick="UI.go('${v}')">${ic(icn)} ${l} <span class="tiny" style="opacity:.75">${q}</span></button>`).join('')}
             <a class="btn" href="${CLASSIC}#org" title="Teams, name matching, status rules, Automox, users: the classic site's Organisation setup">Organisation setup (classic) ${ic('b-arrow-square-out')}</a></div>`;
     },
@@ -919,7 +920,7 @@ const UI = {
     MLABEL: { machine: 'Machine', team: 'Team', service: 'Service', tier: 'Tier', exposure: 'Exposure', environment: 'Environment', os: 'OS', automox: 'Automox', seen: 'Last seen' },
     MORDER: { seen: ['In the last 7 days', '8–30 days ago', '31–90 days ago', 'Over 90 days ago', 'Never'] },
     mfAll() {
-        if (!this.mach.f) { let o = {}; try { o = JSON.parse(localStorage.getItem('cyberview.new.mfilter') || '{}') || {}; } catch (e) { } this.mach.f = { needs: o.needs || {}, ours: o.ours || {}, inv: o.inv || {}, work: o.work || {}, task: o.task || { status: { vals: [...RemediationService.OPEN] } }, acc: o.acc || {} }; }
+        if (!this.mach.f) { let o = {}; try { o = JSON.parse(localStorage.getItem('cyberview.new.mfilter') || '{}') || {}; } catch (e) { } this.mach.f = { needs: o.needs || {}, ours: o.ours || {}, inv: o.inv || {}, work: o.work || {}, task: o.task || { status: { vals: [...RemediationService.OPEN] } }, acc: o.acc || {}, eol: o.eol || {} }; }
         return this.mach.f;
     },
     mfSet(tab, key, f) {
@@ -928,8 +929,9 @@ const UI = {
         this.mach.shown = 150; this.work.shown = 40; this.mfClose(); if (tab === 'inv') this.invPaint(); else this.render();
     },
     // v4.55: the same ▾ filters for the machine investigation's findings (tab 'inv'); else a machine list
-    mfDef(tab) { if (tab === 'acc') return { cols: this.ACOLS, col: (k, a) => this.acol(k, a), label: this.ALABEL, order: this.AORDER }; if (tab === 'task') return { cols: this.TCOLS, col: (k, t) => this.tcol(k, t), label: this.TLABEL, order: this.TORDER }; if (tab === 'work') return { cols: this.WCOLS, label: this.WLABEL, order: this.WORDER }; return tab === 'inv' ? { cols: this.ICOLS, col: (k, g) => this.icol(k, g), label: this.ILABEL, order: this.IORDER } : { cols: this.MCOLS, col: (k, r, G) => this.mcol(k, r, G), label: this.MLABEL, order: this.MORDER }; },
+    mfDef(tab) { if (tab === 'eol') return { cols: this.ECOLS, col: (k, x) => this.ecol(k, x), label: this.ELABEL, order: this.EORDER }; if (tab === 'acc') return { cols: this.ACOLS, col: (k, a) => this.acol(k, a), label: this.ALABEL, order: this.AORDER }; if (tab === 'task') return { cols: this.TCOLS, col: (k, t) => this.tcol(k, t), label: this.TLABEL, order: this.TORDER }; if (tab === 'work') return { cols: this.WCOLS, label: this.WLABEL, order: this.WORDER }; return tab === 'inv' ? { cols: this.ICOLS, col: (k, g) => this.icol(k, g), label: this.ILABEL, order: this.IORDER } : { cols: this.MCOLS, col: (k, r, G) => this.mcol(k, r, G), label: this.MLABEL, order: this.MORDER }; },
     mfPass(f, key, r, G, tab) {
+        if (tab === 'eol') { const v = this.ecol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) : f.vals.includes(v); }
         if (tab === 'acc') { const v = this.acol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) : f.vals.includes(v); }
         if (tab === 'task') { const v = this.tcol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) : f.vals.includes(v); }
         if (tab === 'inv') { const v = this.icol(key, r); return f.q !== undefined ? v.toLowerCase().includes(f.q.toLowerCase()) || (key === 'fix' && [r.qid, ...(r.qids || []), r.cve].some(x => String(x || '').toLowerCase().includes(f.q.toLowerCase()))) : f.vals.includes(v); }
@@ -973,15 +975,19 @@ const UI = {
     // the ▾ menu of a column: tick the values to keep (counts are of the machines the other filters leave), or type text
     mfOpen(tab, key, btn) {
         this.mfClose();
-        const C = tab === 'inv' ? this._it : tab === 'work' ? this._wfac : tab === 'task' ? this._tt : tab === 'acc' ? this._at : this._mt; if (!C) return;
+        const C = tab === 'inv' ? this._it : tab === 'work' ? this._wfac : tab === 'task' ? this._tt : tab === 'acc' ? this._at : tab === 'eol' ? this._et : this._mt; if (!C) return;
         const Df = this.mfDef(tab), LB = Df.label, F = this.mfAll()[tab][key];
         let cnt;
         if (tab === 'work') cnt = new Map(Object.entries(C[key] || {}));          // counts from the whole list (the server's facets)
         else { const rows = this.mfApply(C.pre, tab, C.G, key); cnt = new Map(); rows.forEach(r => { const v = Df.col(key, r, C.G); cnt.set(v, (cnt.get(v) || 0) + 1); }); }
         if (F && F.vals) F.vals.forEach(v => { if (!cnt.has(v)) cnt.set(v, 0); });
+        // v4.59: every value stays pickable (with 0), even when the other filters leave no row: the page's whole list, and a
+        // column's fixed values (statuses, priorities…)
+        if (tab !== 'work' && C.pre) C.pre.forEach(r => { const v = Df.col(key, r, C.G); if (!cnt.has(v)) cnt.set(v, 0); });
+        (Df.order[key] || []).forEach(v => { if (!cnt.has(v)) cnt.set(v, 0); });
         const ord = Df.order[key];
         const vals = [...cnt].sort((a, b) => ord ? ord.indexOf(a[0]) - ord.indexOf(b[0]) : (b[1] - a[1]) || a[0].localeCompare(b[0]));
-        const text = key === 'machine' || key === 'fix' || key === 'title' || key === 'ticket' || key === 'reason' || key === 'what' || vals.length > 400;
+        const text = key === 'machine' || key === 'fix' || key === 'title' || key === 'ticket' || key === 'reason' || key === 'what' || key === 'sw' || key === 'action' || vals.length > 400;
         const on = (v) => !F || (F.vals ? F.vals.includes(v) : true);
         const p = document.createElement('div'); p.id = 'mfpop'; p.className = 'mfpop'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Filter ' + LB[key]);
         p.innerHTML = `<div class="row between"><strong>Filter: ${esc(LB[key])}</strong><button class="linkbtn" onclick="UI.mfClose()" aria-label="Close">✕</button></div>
@@ -1619,6 +1625,174 @@ const UI = {
         return m;
     },
     tasksFor(g, tasks = this.tasksByQid()) { return [...new Map(g.qids.flatMap(q => tasks.get(q) || []).map(t => [t.id, t])).values()]; },
+    // ---------- v4.59 Reports: End of life (the classic End of Life page, without hardware). Operating systems from the
+    // register and the end-of-life dates (EolDates, as the classic page), EOL software from the server's answer
+    // (/api/q/eol: open "EOL/Obsolete" findings); risk-accepted machines left out, as in the official numbers.
+    REPORTS: ['eol'],
+    eol: { sel: new Set(), shown: 150 },
+    ECOLS: ['machine', 'team', 'tier', 'service', 'os', 'support', 'secend', 'problem', 'sw', 'action'],
+    ELABEL: { machine: 'Machine', team: 'Team', tier: 'Tier', service: 'Service', os: 'Operating system', support: 'OS support', secend: 'Security fixes end', problem: 'Problem', sw: 'EOL software', action: 'Action' },
+    EORDER: { support: EolDates.BUCKETS.map(b => b.word), problem: ['OS and EOL software', 'OS', 'EOL software'], tier: ['Tier 1', 'Tier 2', 'Tier 3', '? not set'] },
+    ecol(k, x) {
+        const r = x.r;
+        switch (k) {
+            case 'machine': return r.originalName || r.normalizedName;
+            case 'team': return r.owner || 'Unknown';
+            case 'tier': return StatusEngine.tierOf(r) ? 'Tier ' + StatusEngine.tierOf(r) : '? not set';
+            case 'service': return r.service || 'Unclassified';
+            case 'os': return Lifecycle.osFamily(r.os);
+            case 'support': return EolDates.BUCKETS[x.life.bucket ?? 4].word;
+            case 'secend': return typeof x.life.secEnd === 'string' ? x.life.secEnd : x.life.secEnd === true ? 'Ended' : '–';
+            case 'problem': { const o = x.life.bucket <= 2 || (x.life.behind && x.life.bucket <= 3), w = x.sw.length > 0; return o && w ? 'OS and EOL software' : o ? 'OS' : w ? 'EOL software' : '–'; }
+            case 'sw': return x.swT.join('; ') || 'None';
+            case 'action': return x.acts.join(' · ');
+        }
+        return '';
+    },
+    async eolData() {
+        const reg = StorageService.live().filter(r => this.team === 'ALL' || r.owner === this.team);
+        const own = StorageService.peek(StorageService.KEYS.EOL_DATES) || [], products = [...new Set(reg.map(r => EolDates.match(r.os)?.product).filter(Boolean))];
+        let sw = [], hidden = 0, accSet = null;
+        const D = await this.load();                 // the site's data (lean on a server: no findings in the browser)
+        if (D && D.lean) {
+            const j = await this.qGet('api/q/eol?' + new URLSearchParams({ team: this.team }));
+            if (j) { sw = j.sw.map(x => ({ ...x, assets: new Set(x.assets) })); hidden = j.hidden; accSet = new Set(j.accepted); if (j.updating) this.whenUpdated(); }
+        }
+        if (!accSet) {          // no server answer: the classic page's own way, from the findings in this browser
+            const vd = await app.getVulnData(), names = new Set(reg.map(r => r.normalizedName)); accSet = RiskView.machineSet(vd.ex); hidden = reg.filter(r => accSet.has(r.normalizedName)).length;
+            for (const [qid, list] of vd.byQid) { const q = vd.qmap.get(qid); if (!Lifecycle.isEolQid(q)) continue; const as = new Set(list.map(d => d.asset).filter(n => names.has(n) && !accSet.has(n))); if (as.size) sw.push({ qid, title: plain(q.title).replace(/^EOL\/Obsolete (Software|Operating System):\s*/i, '').replace(/\s+Detected$/i, ''), os: /Operating System/i.test(q.title), assets: as }); }
+            sw.sort((a, b) => b.assets.size - a.assets.size || a.title.localeCompare(b.title));
+        }
+        const live = reg.filter(r => !accSet.has(r.normalizedName));
+        let dates = { data: {}, failed: [] }; try { dates = await EolDates.load(products); } catch (e) { }
+        const swBy = new Map(), swT = new Map(); sw.forEach(x => x.assets.forEach(n => { if (!swBy.has(n)) { swBy.set(n, []); swT.set(n, []); } swBy.get(n).push(String(x.qid)); swT.get(n).push(x.title); }));
+        const cache = new Map(), resolve = (r) => { const st = Lifecycle.stageOf(r), k = (r.os || '') + '|' + st; if (!cache.has(k)) cache.set(k, EolDates.resolve(r.os, st, own, dates.data)); return cache.get(k); };
+        const rows = live.map(r => {
+            const life = resolve(r), s = swBy.get(r.normalizedName) || [], when = typeof life.secEnd === 'string' ? EolDates.fmt(life.secEnd) : '', acts = [];
+            if (life.behind && life.bucket <= 3) acts.push(`Minor update to ${life.behind} (dnf update; no rebuild)`);
+            else if (life.bucket === 0) acts.push(`Upgrade OS now (${life.label || Lifecycle.osFamily(r.os)} has no security fixes)`);
+            else if (life.bucket <= 2) acts.push(`Plan OS upgrade before ${when}`);
+            const t = [...new Set(swT.get(r.normalizedName) || [])];
+            if (t.length) acts.push('Remove or upgrade: ' + t.join('; '));
+            return { r, life, sw: s, swT: t, acts, tier: StatusEngine.tierOf(r) || 0 };
+        });
+        // OS releases (the classic grouping: family + bucket + date)
+        const fam = new Map();
+        rows.forEach(x => { const k = Lifecycle.osFamily(x.r.os) + '|' + x.life.bucket + '|' + x.life.secEnd;
+            if (!fam.has(k)) fam.set(k, { os: Lifecycle.osFamily(x.r.os), life: x.life, stage: Lifecycle.stageOf(x.r) || (x.r.osOverride ? 'edited in the register' : ''), n: 0, owners: new Map(), t1: 0, assets: [] });
+            const f = fam.get(k); f.n++; if (x.tier === 1) f.t1++; f.assets.push(x.r.normalizedName); const o = x.r.owner || 'Unknown'; f.owners.set(o, (f.owners.get(o) || 0) + 1); });
+        const dk = (l) => typeof l.secEnd === 'string' ? l.secEnd : (l.secEnd === true ? '0000' : '9999'), famAll = [...fam.values()];
+        const famList = famAll.filter(f => f.life.bucket <= 2).sort((a, b) => a.life.bucket - b.life.bucket || dk(a.life).localeCompare(dk(b.life)) || b.n - a.n);
+        return { rows, sw, swBy, famList, famAll, hidden, failed: dates.failed || [] };
+    },
+    async vEol() {
+        const E = this._eol = await this.eolData(), F = this.mfAll().eol, can = this.canEdit, Sx = this.eol;
+        const act = E.rows.filter(x => this.ecol('problem', x) !== '–');
+        this._et = { pre: act, G: null };
+        const list = this.mfApply(act, 'eol', null).sort((a, b) => Math.min(a.life.bucket, a.sw.length ? 0 : 9) - Math.min(b.life.bucket, b.sw.length ? 0 : 9) || (a.tier || 2) - (b.tier || 2) || a.r.normalizedName.localeCompare(b.r.normalizedName));
+        this._elist = list; [...Sx.sel].forEach(n => { if (!list.some(x => x.r.normalizedName === n)) Sx.sel.delete(n); });
+        const B = (b) => E.rows.filter(x => x.life.bucket === b), t1 = (l) => l.filter(x => x.tier === 1).length, W = EolDates.BUCKETS;
+        const tileOn = (k, v) => { const f = F[k]; return Object.keys(F).length === 1 && f && f.vals && f.vals.length === v.length && v.every(x => f.vals.includes(x)); };
+        const tile = (k, v, l, n, sub) => { const on = tileOn(k, v); return `<button class="card pad pcard${on ? ' on' : ''}" aria-pressed="${on}" onclick="UI.eolTile('${k}', ${esc(JSON.stringify(v))})"><div class="row between"><strong>${l}</strong><span class="mono" style="font-size:20px;font-weight:800">${fmtNum(n)}</span></div><div class="tiny muted" style="margin-top:4px">${sub}${on ? ' · <strong>✓ shown</strong>' : ''}</div></button>`; };
+        const th = (k) => `<th class="nowrap">${this.ELABEL[k]} <button class="fbtn no-print ${F[k] ? 'on' : ''}" onclick="event.stopPropagation(); UI.mfOpen('eol', '${k}', this)" aria-label="Filter ${this.ELABEL[k]}">▾${F[k] ? ' filtered' : ''}</button></th>`;
+        const chips = Object.entries(F).map(([k, f]) => `<button class="chip" onclick="UI.mfSet('eol', '${k}', null)" title="Remove this filter">${esc(this.ELABEL[k] || k)}: ${esc(f.q !== undefined ? '“' + f.q + '”' : f.vals.length <= 2 ? f.vals.join(', ') : f.vals.slice(0, 2).join(', ') + ' +' + (f.vals.length - 2))} ✕</button>`).join('');
+        const later = E.famAll.filter(f => f.life.bucket === 3), nod = E.famAll.filter(f => f.life.bucket === 4);
+        const days = (v) => { if (typeof v !== 'string') return ''; const d = EolDates.days(v); return d < 0 ? `${fmtNum(-d)} days ago` : `in ${fmtNum(d)} days`; };
+        const osRows = E.famList.map((f, i) => `<tr class="click" onclick="UI.mfSet('eol', 'os', { vals: [${esc(JSON.stringify(f.os))}] }); document.getElementById('eol-list').scrollIntoView()"><td>${esc(f.os)}${f.life.note ? `<div class="tiny t2">ℹ ${esc(f.life.note)}</div>` : ''}</td>
+            <td class="small nowrap">${typeof f.life.secEnd === 'string' ? esc(EolDates.fmt(f.life.secEnd)) + `<div class="tiny muted">${days(f.life.secEnd)}</div>` : f.life.secEnd === true ? 'Ended' : '–'}</td><td class="small nowrap">${esc(W[f.life.bucket].word)}</td>
+            <td class="small nowrap">${typeof f.life.mainEnd === 'string' ? esc(EolDates.fmt(f.life.mainEnd)) : f.life.mainEnd === true ? 'Ended' : '–'}</td><td class="mono" style="text-align:right">${fmtNum(f.n)}</td>
+            <td class="small">${[...f.owners].sort((a, b) => b[1] - a[1]).map(([o, n]) => `${esc(o)} ${fmtNum(n)}`).join(', ')}</td><td class="mono" style="text-align:right">${fmtNum(f.t1)}</td><td class="small">${f.life.link ? `<a href="${esc(f.life.link)}" target="_blank" rel="noopener">${esc(f.life.source)}</a>` : esc(f.life.source || '–')}</td>
+            <td class="no-print">${can ? `<button class="btn sm nowrap" onclick="event.stopPropagation(); UI.eolTrack('os', ${i})">+ Task</button>` : ''}</td></tr>`).join('');
+        const swRows = E.sw.map((x, i) => `<tr class="click" onclick="UI.mfSet('eol', 'sw', { q: ${esc(JSON.stringify(x.title))} }); document.getElementById('eol-list').scrollIntoView()"><td>${esc(x.title)}${x.os ? ' <span class="chip">operating system</span>' : ''}<div class="tiny muted">QID ${esc(String(x.qid))}</div></td><td class="mono" style="text-align:right">${fmtNum(x.assets.size)}</td>
+            <td class="no-print"><span class="row"><button class="btn sm" onclick="event.stopPropagation(); UI.openFix(${esc(JSON.stringify(String(x.qid)))})">How to fix</button>${can ? `<button class="btn sm nowrap" onclick="event.stopPropagation(); UI.eolTrack('sw', ${i})">+ Task</button>` : ''}</span></td></tr>`).join('');
+        const shown = list.slice(0, Sx.shown);
+        const row = (x) => `<tr class="click" data-n="${esc(x.r.normalizedName)}" onclick="UI.openMachine(this.dataset.n)">${can ? `<td class="no-print" onclick="event.stopPropagation()" style="width:1%"><input type="checkbox" aria-label="Tick ${esc(x.r.normalizedName)}" ${Sx.sel.has(x.r.normalizedName) ? 'checked' : ''} onchange="UI.eolTick(this.closest('tr').dataset.n, this.checked)"></td>` : ''}
+            <td><span class="machine">${esc(this.ecol('machine', x))}</span>${this.pen(x.r.normalizedName)}</td><td class="small">${esc(this.ecol('team', x))}</td><td class="small">${esc(this.ecol('tier', x))}</td><td class="small">${esc(this.ecol('service', x))}</td>
+            <td class="small">${esc(this.ecol('os', x))}</td><td class="small nowrap">${esc(this.ecol('support', x))}</td><td class="small nowrap">${esc(this.ecol('secend', x) === '–' ? '–' : this.ecol('secend', x) === 'Ended' ? 'Ended' : EolDates.fmt(this.ecol('secend', x)))}</td>
+            <td class="small">${esc(this.ecol('problem', x))}</td><td class="small">${esc(this.ecol('sw', x)).slice(0, 120)}</td><td class="small">${esc(this.ecol('action', x))}</td></tr>`;
+        const reportTabs = `<div class="row mb no-print" role="tablist" aria-label="Reports"><button class="btn primary" role="tab" aria-selected="true">${ic('d-calendar-x')} End of life</button><span class="tiny muted">More reports (status, team risk, patch coverage) will join here.</span></div>`;
+        return reportTabs + this.head(0, 'Reports · End of life', `${this.team === 'ALL' ? 'Estate' : esc(this.team) + ' team'} end of life report`, `Operating systems that have ended or end within a year, and end-of-life software found by scans, for ${esc(this.team === 'ALL' ? 'all teams' : this.team)}. ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.${E.hidden ? ` ${fmtNum(E.hidden)} risk-accepted machine${E.hidden === 1 ? ' is' : 's are'} left out.` : ''}`,
+                `<button class="btn" onclick="UI.eolPrint()" title="The whole report: Save as PDF in the print dialog">${ic('b-printer')} Print / PDF</button>`)
+            + (E.failed.length ? `<div class="note warn mb">⚠ Could not reach endoflife.date for ${esc(E.failed.join(', '))}: the last saved dates are used where there are some.</div>` : '')
+            + `<h2 class="mt">1. Summary</h2><div class="grid g4 mb">${tile('support', [W[0].word], '✖ OS unsupported', B(0).length, `no security fixes · ${fmtNum(t1(B(0)))} Tier 1`)}${tile('support', [W[1].word], '◐ Ends within 6 months', B(1).length, `${fmtNum(t1(B(1)))} Tier 1`)}${tile('support', [W[2].word], '⚠ Ends in 6–12 months', B(2).length, `${fmtNum(t1(B(2)))} Tier 1`)}${tile('problem', ['EOL software', 'OS and EOL software'], '✖ EOL software', E.swBy.size, `machines · ${fmtNum(E.sw.length)} products found by scans`)}</div>
+            <p class="tiny muted">No end-of-life date known for ${fmtNum(B(4).length)} of ${fmtNum(E.rows.length)} machines (mostly unidentified or network devices, or an OS name without a version)${this.isAdmin ? ': add dates in <button class="linkbtn" onclick="UI.go(\'eoldates\')">Setup › End-of-life dates</button>' : ''}.</p>
+            <div class="card"><div class="pad"><h2 style="margin:0">2. Operating systems ending within a year or already ended</h2><p class="tiny muted" style="margin:4px 0 0">Click a row to list its machines below.</p></div>
+                <div class="scroll"><table class="tbl"><thead><tr><th>Operating system</th><th>Security fixes end</th><th>Status</th><th>Mainstream support</th><th style="text-align:right">Machines</th><th>Teams</th><th style="text-align:right" class="nowrap">Tier 1</th><th>Source</th><th class="no-print"></th></tr></thead>
+                <tbody>${osRows || '<tr><td colspan="9" class="empty">No operating system here ends within a year. ✓</td></tr>'}</tbody></table></div>
+                <p class="pad tiny muted" style="margin:0">Not listed: ${fmtNum(later.reduce((n, f) => n + f.n, 0))} machines on ${fmtNum(later.length)} releases supported for over a year, ${fmtNum(nod.reduce((n, f) => n + f.n, 0))} with no date.</p></div>
+            <div class="card"><div class="pad"><h2 style="margin:0">3. End-of-life software found by scans</h2></div>
+                <div class="scroll"><table class="tbl"><thead><tr><th>Software (Qualys QID)</th><th style="text-align:right">Machines</th><th class="no-print"></th></tr></thead><tbody>${swRows || '<tr><td colspan="3" class="empty">None found. ✓</td></tr>'}</tbody></table></div></div>
+            <div class="card" id="eol-list"><div class="pad row between"><h2 style="margin:0">4. Machines to act on: ${fmtNum(list.length)} of ${fmtNum(act.length)}</h2><span class="row no-print">${can && Sx.sel.size ? `<button class="btn sm primary" onclick="UI.eolTrack('mach')">＋ Task for ${fmtNum(Sx.sel.size)} ticked</button>` : ''}<button class="btn sm" onclick="UI.eolCsv()" ${list.length ? '' : 'disabled'}>${ic('b-download-simple')} CSV</button></span></div>
+                ${chips ? `<div class="fchips no-print">${chips}<button class="linkbtn small" onclick="UI.mfClear('eol')">Clear all filters</button></div>` : ''}
+                <div id="track-box" class="pad no-print" style="padding-top:0"></div>
+                <div class="scroll"><table class="tbl"><thead><tr>${can ? `<th class="no-print" style="width:1%"><input type="checkbox" aria-label="Tick every machine in the list" ${list.length && list.every(x => Sx.sel.has(x.r.normalizedName)) ? 'checked' : ''} onchange="UI.eolTickAll(this.checked)"></th>` : ''}${this.ECOLS.map(th).join('')}</tr></thead>
+                <tbody>${shown.map(row).join('') || `<tr><td colspan="11" class="empty">${act.length ? 'No machine matches these filters.' : 'Nothing to act on. ✓'}</td></tr>`}</tbody></table></div>
+                ${list.length > shown.length ? `<div class="pad row between no-print"><span class="small muted">Showing ${fmtNum(shown.length)} of ${fmtNum(list.length)} (Print shows them all)</span><span class="row"><button class="btn" onclick="UI.eol.shown += 150; UI.render()">Show 150 more</button><button class="btn" onclick="UI.eol.shown = 1e9; UI.render()">Show all</button></span></div>` : ''}</div>`;
+    },
+    eolTile(k, v) { const A = this.mfAll(), f = A.eol[k]; const on = Object.keys(A.eol).length === 1 && f && f.vals && f.vals.length === v.length && v.every(x => f.vals.includes(x)); A.eol = on ? {} : { [k]: { vals: v } }; try { localStorage.setItem('cyberview.new.mfilter', JSON.stringify(A)); } catch (e) { } this.eol.shown = 150; this.render(); },
+    eolTick(n, on) { if (on) this.eol.sel.add(n); else this.eol.sel.delete(n); this.render(); },
+    eolTickAll(on) { (this._elist || []).forEach(x => on ? this.eol.sel.add(x.r.normalizedName) : this.eol.sel.delete(x.r.normalizedName)); this.render(); },
+    async eolPrint() { const s = this.eol.shown; this.eol.shown = 1e9; await this.render(); window.print(); this.eol.shown = s; setTimeout(() => this.render(), 500); },
+    eolCsv() {
+        const rows = [['Machine', 'Name', 'Team', 'Tier', 'Service', 'OS', 'OS family', 'OS support', 'Security fixes end', 'Problem', 'EOL software', 'EOL software QIDs', 'Action']];
+        (this._elist || []).forEach(x => rows.push([x.r.normalizedName, x.r.originalName || '', this.ecol('team', x), this.ecol('tier', x), this.ecol('service', x), x.r.os || '', this.ecol('os', x), EolDates.BUCKETS[x.life.bucket ?? 4].label, this.ecol('secend', x), this.ecol('problem', x), x.swT.join('; '), x.sw.join(' '), this.ecol('action', x)]));
+        this.download(`cyberview-end-of-life-${(this.team === 'ALL' ? 'all-teams' : this.team).replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`, this.csvText(rows), 'text/csv');
+        StorageService.toast(`Exported ${fmtNum(rows.length - 1)} machines`);
+    },
+    // ＋ Task: an OS release, an EOL software QID or the ticked machines (the classic page's three kinds, without hardware)
+    async eolTrack(kind, i) {
+        const E = this._eol, Wb = EolDates.BUCKETS, box = document.getElementById('track-box'); if (!E || !box) return;
+        let T, due;
+        if (kind === 'os') { const f = E.famList[i]; if (!f) return; const end = typeof f.life.secEnd === 'string' ? EolDates.fmt(f.life.secEnd) : '';
+            T = { type: 'eol', src: { kind: 'os', key: f.os, label: `${f.os}${f.stage ? ' · Qualys ' + f.stage : ''}`, match: f.os }, names: f.assets, p: Math.min(f.life.bucket + 1, 4), priority: Wb[f.life.bucket].label, priorityRank: f.life.bucket, secEnd: f.life.secEnd,
+                title: f.life.behind ? `Minor update ${f.os} to ${f.life.behind}` : f.life.bucket === 0 ? `Upgrade ${f.os} (no security fixes)` : `Upgrade ${f.os} before ${end}` };
+            due = RemediationService.dueFor({ type: 'eol', secEnd: f.life.secEnd }); }
+        else if (kind === 'sw') { const x = E.sw[i]; if (!x) return;
+            T = { type: 'eol', src: { kind: 'eolsw', key: String(x.qid), label: `QID ${x.qid}`, qids: [String(x.qid)] }, names: [...x.assets], p: 1, priority: Wb[0].label, priorityRank: 0, secEnd: true, title: `Remove or upgrade ${x.title}` };
+            due = RemediationService.dueFor({ type: 'eol', secEnd: true }); }
+        else { const names = [...this.eol.sel]; if (!names.length) return; const by = new Map(E.rows.map(x => [x.r.normalizedName, x]));
+            const chkFor = (n) => { const x = by.get(n); if (!x) return {}; const c = {}; if (x.life.bucket <= 2 || x.life.behind) c.os = Lifecycle.osFamily(x.r.os); if (x.sw.length) c.qids = x.sw.map(String); return c; };
+            const worst = Math.min(...names.map(n => { const x = by.get(n); return x ? Math.min(x.life.bucket, x.sw.length ? 0 : 4) : 4; }));
+            T = { type: 'eol', src: { kind: 'eolasset', key: names.length === 1 ? names[0] : 'ticked', label: names.length === 1 ? names[0] : `${names.length} machines` }, names, p: Math.min(worst + 1, 4), priority: Wb[worst].label, priorityRank: worst, chkFor,
+                title: names.length === 1 ? `${(by.get(names[0]) || {}).r?.originalName || names[0]}: ${(by.get(names[0]) || {}).acts?.[0] || 'end-of-life action'}` : `End of life: ${names.length} machines` };
+            due = RemediationService.dueFor({ type: 'eol', secEnd: worst === 0 ? true : undefined }); }
+        box.innerHTML = await this.trackHTML(T, new Map(), due);
+        box.scrollIntoView({ block: 'nearest' });
+    },
+    // Setup › End-of-life dates (administrators): used before endoflife.date, e.g. a paid extension or a vendor bulletin
+    async vEolDates() {
+        const own = StorageService.peek(StorageService.KEYS.EOL_DATES) || [], all = StorageService.live();
+        const used = (e) => all.filter(r => String(r.os || '').toLowerCase().includes(String(e.match).toLowerCase())).length;
+        // releases with no date: what to add
+        let nod = []; try { const E = this._eol && this._eol.famAll ? this._eol : await this.eolData(); nod = E.famAll.filter(f => f.life.bucket === 4 && f.os !== 'Unknown OS').sort((a, b) => b.n - a.n).slice(0, 40); } catch (e) { }
+        return this.head(0, 'Setup · End-of-life dates', 'Our own end-of-life dates', 'Used before endoflife.date for any OS whose name contains the match text: for a paid extension (ESU, EUS), a vendor bulletin, or an OS endoflife.date does not list. Shared with everyone; the End of life report and the machine pages use them.')
+            + `<div class="card"><div class="scroll"><table class="tbl"><thead><tr><th>Match (text in the OS name)</th><th>Security fixes end</th><th>Mainstream ends</th><th>Note</th><th style="text-align:right">Machines</th><th>Added</th><th></th></tr></thead><tbody>
+                ${own.map((e, i) => `<tr><td class="mono small">${esc(e.match)}</td><td class="small nowrap">${esc(EolDates.fmt(e.secEnd))} <span class="tiny">${esc(EolDates.BUCKETS[EolDates.bucketFor(e.secEnd || null, '')].word)}</span></td><td class="small">${e.mainEnd ? esc(EolDates.fmt(e.mainEnd)) : '–'}</td><td class="small">${esc(e.note || '')}</td><td class="mono" style="text-align:right">${fmtNum(used(e))}</td><td class="tiny muted">${esc(e.by || '')} ${esc(String(e.at || '').slice(0, 10))}</td><td><button class="btn sm" onclick="UI.eolOwnDel(${i})">Remove</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">No dates of your own yet.</td></tr>'}
+            </tbody></table></div>
+            <div class="pad"><h3>Add or change a date</h3><div class="form-grid">
+                <div><label for="eo-match">Match</label><input id="eo-match" class="in" placeholder="text in the OS name" maxlength="120"></div>
+                <div><label for="eo-sec">Security fixes end</label><input id="eo-sec" class="in" type="date"></div>
+                <div><label for="eo-main">Mainstream ends (optional)</label><input id="eo-main" class="in" type="date"></div>
+                <div><label for="eo-note">Note</label><input id="eo-note" class="in" placeholder="e.g. vendor bulletin, EUS contract" maxlength="300"></div></div>
+                <div class="row mt"><button class="btn primary" onclick="UI.eolOwnSave()">${ic('b-floppy-disk')} Save</button><span id="eo-msg" class="small"></span></div></div></div>
+            <div class="card pad"><h2>Releases with no date</h2><p class="tiny muted">The most common OS names the report has no date for: add one above.</p>
+                ${nod.length ? `<table class="tbl"><tbody>${nod.map(f => `<tr class="click" onclick="document.getElementById('eo-match').value = ${esc(JSON.stringify(f.os))}; document.getElementById('eo-match').focus()"><td>${esc(f.os)}</td><td class="mono" style="text-align:right">${fmtNum(f.n)} machines</td></tr>`).join('')}</tbody></table>` : '<p class="small muted">Every release has a date. ✓</p>'}</div>`;
+    },
+    eolOwnSave() {
+        const $ = (i) => document.getElementById(i), match = $('eo-match').value.trim(), secEnd = $('eo-sec').value, mainEnd = $('eo-main').value, note = $('eo-note').value.trim(), msg = (t) => { $('eo-msg').innerHTML = `<span class="st bad">✖ ${esc(t)}</span>`; };
+        if (match.length < 3) return msg('Match needs at least 3 characters of the OS name.');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(secEnd)) return msg('Pick the date security fixes end.');
+        const list = StorageService.load(StorageService.KEYS.EOL_DATES) || [], me = StorageService.me;
+        const entry = { match, secEnd, mainEnd: mainEnd || null, note, by: (me && !me.open && me.user) || '', at: new Date().toISOString() };
+        const i = list.findIndex(e => String(e.match).toLowerCase() === match.toLowerCase());
+        if (i >= 0) list[i] = entry; else list.push(entry);
+        StorageService.save(StorageService.KEYS.EOL_DATES, list); this._eol = null;
+        StorageService.toast('Saved'); this.render();
+    },
+    eolOwnDel(i) {
+        const list = StorageService.load(StorageService.KEYS.EOL_DATES) || []; if (!list[i] || !confirm(`Remove the date for “${list[i].match}”?`)) return;
+        list.splice(i, 1); StorageService.save(StorageService.KEYS.EOL_DATES, list); this._eol = null; this.render();
+    },
     // ---------- v4.58 Risk acceptance on the new site. ⚖ Accept risk on a fix, a CVE or a machine opens one form (a tick list
     // of the machines, as Track this fix); the Accepted risks page lists them all with tiles and a ▾ on every column, and
     // ticked ones can be extended, given a review date, approved or revoked. The saving rules are app.js RiskAccept (shared
@@ -1868,7 +2042,11 @@ const UI = {
         const reg = new Map(StorageService.peek(StorageService.KEYS.ASSET_REGISTER).map(r => [r.normalizedName, r]));
         let hist = []; if (StorageService.mode === 'server') { try { hist = await fetch('api/history?record=' + encodeURIComponent(t.id) + '&limit=200', { cache: 'no-store' }).then(r => r.ok ? r.json() : []); hist = hist.filter(h => h.record === t.id); } catch (e) { } }
         this._taskCtx = { id: t.id };
-        const live = (t.assets || []).map((a, i) => [a, i]).filter(([a]) => !RemediationService.gone(t, a)), gone = (t.assets || []).filter(a => RemediationService.gone(t, a));
+        const live0 = (t.assets || []).map((a, i) => [a, i]).filter(([a]) => !RemediationService.gone(t, a)), gone = (t.assets || []).filter(a => RemediationService.gone(t, a));
+        // v4.59 which machines to show: still to fix (the default), fixed, left out, or all
+        const MV = { todo: ['Still to fix', ([a]) => !['fixed', 'verified', 'excluded', 'moved'].includes(a.state)], done: ['Fixed', ([a]) => a.state === 'fixed' || a.state === 'verified'], out: ['Left out or moved', ([a]) => a.state === 'excluded' || a.state === 'moved'], all: ['All', () => true] };
+        const mv = MV[this.taskMv] ? this.taskMv : 'todo', live = live0.filter(MV[mv][1]);
+        const mvBar = `<div class="seg" role="group" aria-label="Which machines">${Object.entries(MV).map(([k, [l, fn]]) => `<button aria-pressed="${mv === k}" onclick="UI.taskMv='${k}'; UI.render()">${l} <span class="mono">${fmtNum(live0.filter(fn).length)}</span></button>`).join('')}</div>`;
         const stWord = (a) => a.state === 'verified' ? '✓ verified by a scan' : a.state === 'fixed' ? '◕ fixed, awaiting scan' : a.state === 'excluded' ? '✕ left out' : a.state === 'moved' ? '→ moved to ' + (a.movedTo || 'another task') : '○ open';
         const stCell = (a, i) => can && !['moved', 'verified'].includes(a.state) ? `<select class="in tk-state" data-i="${i}" aria-label="State of ${esc(a.name)}">${[['open', '○ open'], ['fixed', '◕ fixed (awaiting scan)'], ['excluded', '✕ left out']].map(([v, l]) => `<option value="${v}" ${a.state === v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : `<span class="small">${esc(stWord(a))}</span>`;
         const src = t.source || {}, fixLink = src.kind === 'qid' && src.key && !/^machine:/.test(src.label || '') ? `<button class="btn sm" onclick="UI.openFix(${esc(JSON.stringify(String(src.key)))})">How to fix ${ic('b-arrow-right')}</button>` : src.kind === 'cve' ? `<button class="btn sm" onclick="UI.cve.q=${esc(JSON.stringify(String(src.key)))}; UI.go('cve')">The CVE page ${ic('b-arrow-right')}</button>` : '';
@@ -1884,9 +2062,9 @@ const UI = {
                 ${field('tk-team', 'Team', `<select id="tk-team" class="in" ${dis}>${[...new Set([...OrgSettings.teams(), t.team || 'Unknown'])].map(x => `<option ${x === (t.team || 'Unknown') ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`)}
                 ${field('tk-ticket', 'Change / ticket ref', `<input id="tk-ticket" class="in" maxlength="120" value="${esc(t.ticket || '')}" ${dis}>`)}
             </div></div>
-            <div class="card"><div class="pad row between"><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(live.length)})</h2><span class="row">${can ? `<span class="small">Ticked: <button class="linkbtn" onclick="UI.tkSet('fixed')">mark fixed</button> · <button class="linkbtn" onclick="UI.tkSet('open')">mark open</button></span>` : ''}<button class="btn sm" onclick="UI.taskMachCsv()">${ic('b-download-simple')} CSV</button></span></div>
+            <div class="card"><div class="pad row between"><h2 style="margin:0">${ic('d-cpu')} Machines (${fmtNum(live0.length)})</h2>${mvBar}<span class="row">${can ? `<span class="small">Ticked: <button class="linkbtn" onclick="UI.tkSet('fixed')">mark fixed</button> · <button class="linkbtn" onclick="UI.tkSet('open')">mark open</button></span>` : ''}<button class="btn sm" onclick="UI.taskMachCsv()">${ic('b-download-simple')} CSV</button></span></div>
                 <div class="scroll"><table class="tbl"><thead><tr>${can ? `<th style="width:1%"><input type="checkbox" aria-label="Tick every machine" onchange="document.querySelectorAll('.tk-pick').forEach(c => c.checked = this.checked)"></th>` : ''}<th>Machine</th><th>Team now</th><th>State</th><th>Changed</th></tr></thead><tbody>
-                ${live.map(([a, i]) => { const r = reg.get(a.name) || {}; return `<tr class="click" data-n="${esc(a.name)}" onclick="UI.openMachine(this.dataset.n)">${can ? `<td onclick="event.stopPropagation()">${['moved', 'verified'].includes(a.state) ? '' : `<input type="checkbox" class="tk-pick" data-i="${i}" aria-label="Tick ${esc(a.name)}">`}</td>` : ''}<td><span class="machine">${esc(r.originalName || a.name)}</span>${this.pen(a.name)}</td><td class="small">${esc(r.owner || 'Unknown')}</td><td onclick="event.stopPropagation()">${stCell(a, i)}</td><td class="tiny t2">${a.at ? esc(String(a.at).slice(0, 10)) + (a.by ? ' · ' + esc(a.by) : '') : ''}${a.note ? '<div>' + esc(a.note) + '</div>' : ''}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">No machines.</td></tr>'}
+                ${live.map(([a, i]) => { const r = reg.get(a.name) || {}; return `<tr class="click" data-n="${esc(a.name)}" onclick="UI.openMachine(this.dataset.n)">${can ? `<td onclick="event.stopPropagation()">${['moved', 'verified'].includes(a.state) ? '' : `<input type="checkbox" class="tk-pick" data-i="${i}" aria-label="Tick ${esc(a.name)}">`}</td>` : ''}<td><span class="machine">${esc(r.originalName || a.name)}</span>${this.pen(a.name)}</td><td class="small">${esc(r.owner || 'Unknown')}</td><td onclick="event.stopPropagation()">${stCell(a, i)}</td><td class="tiny t2">${a.at ? esc(String(a.at).slice(0, 10)) + (a.by ? ' · ' + esc(a.by) : '') : ''}${a.note ? '<div>' + esc(a.note) + '</div>' : ''}</td></tr>`; }).join('') || `<tr><td colspan="5" class="empty">${live0.length ? 'None in this view.' : 'No machines.'}</td></tr>`}
                 </tbody></table></div>
                 ${gone.length ? `<p class="pad tiny muted" style="margin:0">${fmtNum(gone.length)} machine${gone.length === 1 ? '' : 's'} no longer counted (retired, or now in another team): ${esc(gone.map(a => a.name).slice(0, 20).join(', '))}${gone.length > 20 ? '…' : ''}</p>` : ''}</div>
             ${can ? `<div class="row mb"><button class="btn primary" onclick="UI.taskSave(this)">${ic('b-floppy-disk')} Save changes</button><span id="tk-msg" class="small"></span></div>` : ''}
@@ -2316,9 +2494,9 @@ const UI = {
         const picked = [...document.querySelectorAll('.tk-m')].filter(c => c.checked).map(c => T.names[+c.dataset.i]);
         if (!picked.length) return err('Tick at least one machine.');
         const ownerOf = (n) => ((this.data && this.data.regMap && this.data.regMap.get(n)) || StorageService.peek(StorageService.KEYS.ASSET_REGISTER).find(r => r.normalizedName === n) || {}).owner || 'Unknown';
-        const base = { type: 'vuln', title, source: T.src, priority: 'P' + T.p, priorityRank: T.p, assignee: $('tk-assignee') ? $('tk-assignee').value : '', due: $('tk-due').value, status: 'Open', ticket: $('tk-ticket').value.trim(), comment: $('tk-comment').value };
+        const base = { type: T.type || 'vuln', title, source: T.src, priority: T.priority || 'P' + T.p, priorityRank: T.priorityRank ?? T.p, ...(T.secEnd !== undefined ? { secEnd: T.secEnd } : {}), assignee: $('tk-assignee') ? $('tk-assignee').value : '', due: $('tk-due').value, status: 'Open', ticket: $('tk-ticket').value.trim(), comment: $('tk-comment').value };
         const chk = RemediationVerifier.reasons({ source: T.src }, {});
-        const asA = (l) => l.map(n => ({ name: n, state: 'open', chk, team: ownerOf(n) }));
+        const asA = (l) => l.map(n => ({ name: n, state: 'open', chk: T.chkFor ? T.chkFor(n) : chk, team: ownerOf(n) }));
         let tasks;
         if ($('tk-perteam').checked) { const by = new Map(); picked.forEach(n => { const o = ownerOf(n); if (!by.has(o)) by.set(o, []); by.get(o).push(n); }); tasks = [...by].map(([team, l]) => ({ ...base, team, assets: asA(l) })); }
         else tasks = [{ ...base, team: ownerOf(picked[0]), assets: asA(picked) }];

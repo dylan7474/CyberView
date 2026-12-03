@@ -149,6 +149,8 @@ async def probe_pages(b, base, demo, server=False):
     new = await b.js("goldenNew()", 300)
     b.new_requests = list(b.local)
     b.new_source = await b.js("UI.q.state")
+    if b.lean is not None:
+        b.lean["eolCmp"] = await b.js("goldenEolCompare()", 900)
     return {"classic": classic, "new": new}
 
 
@@ -330,6 +332,12 @@ async def server(url, update, user, password):
         same_t = all(str(v).startswith("same") for v in L["teams"].values())
         print(f"  {'PASS' if same_t else 'FAIL'} the Work list from the server = the one worked out in the browser: {', '.join(t + ' ' + str(v) for t, v in L['teams'].items())}")
         panels = L.get("fix") == "ok" and L.get("fixAutomox") == "automox steps" and L.get("machine") == "ok" and str(L.get("machineList")).startswith("all")
+        eo = str(L.get("eol") or "")
+        print(f"  {'PASS' if eo.startswith('ok') else 'FAIL'} End of life report page: ▾ on every column, CSV of every machine, tiles filter, no hardware ({eo})")
+        ok &= eo.startswith('ok')
+        ec = str(L.get("eolCmp") or "")
+        print(f"  {'PASS' if ec.startswith('ok') else 'FAIL'} End of life report: the server's EOL software, tiles, OS releases and machines = the classic page's way from every finding, for every team ({ec})")
+        ok &= ec.startswith('ok')
         rk = str(L.get("riskAccept") or "")
         print(f"  {'PASS' if rk == 'ok' else 'FAIL'} risk acceptance on the new site: accepting one fix drops exactly its findings on the server, listed in force, no duplicate, revoke brings them back, whole machine sets and resets riskStatus ({rk})")
         ok &= rk == 'ok'

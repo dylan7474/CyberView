@@ -424,6 +424,17 @@ def new_redirect(request: Request):
     return RedirectResponse(_with_query("/", request), status_code=307)
 
 
+@app.get("/prototype")
+@app.get("/prototype/")
+def prototype(request: Request):
+    """Administrators only: the clickable prototype of the one-page Work list (made-up data, nothing saved)."""
+    u = getattr(request.state, "user", None) or {}
+    if u.get("role") != "admin" and not u.get("open"):
+        return Response("<!DOCTYPE html><meta charset=utf-8><title>CyberView</title><p style='font:16px system-ui;margin:40px'>Administrators only. <a href='/'>Back to CyberView</a></p>",
+                        status_code=403, media_type="text/html; charset=utf-8")
+    return FileResponse(STATIC_DIR / "prototype" / "worklist.html", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/classic")
 def classic_redirect(request: Request):
     return RedirectResponse(_with_query("/classic/", request), status_code=307)

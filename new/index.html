@@ -810,7 +810,8 @@ const UI = {
     setupTabs() {
         const t = [['data', 'Data', 'Is it fresh?', 'd-cloud-arrow-down'], ['machines', 'Machines', 'Is it right?', 'd-funnel'], ['model', 'Priority model', 'What matters?', 'd-sliders-horizontal'], ['eoldates', 'End-of-life dates', 'Our own', 'd-calendar-x'], ['qxrec', 'Qualys records', 'Duplicates?', 'd-target']];
         return `<div class="row mb" role="tablist" aria-label="Setup">${t.map(([v, l, q, icn]) => `<button class="btn ${this.view === v ? 'primary' : ''}" role="tab" aria-selected="${this.view === v}" onclick="UI.go('${v}')">${ic(icn)} ${l} <span class="tiny" style="opacity:.75">${q}</span></button>`).join('')}
-            <a class="btn" href="${CLASSIC}#org" title="Teams, name matching, status rules, Automox, users: the classic site's Organisation setup">Organisation setup (classic) ${ic('b-arrow-square-out')}</a></div>`;
+            <a class="btn" href="${CLASSIC}#org" title="Teams, name matching, status rules, Automox, users: the classic site's Organisation setup">Organisation setup (classic) ${ic('b-arrow-square-out')}</a>
+            ${this.isAdmin ? `<a class="btn" href="prototype/" title="Administrators only: a clickable prototype of the one-page Work list, with made-up data">⚗ Prototype: one Work list</a>` : ''}</div>`;
     },
     // v4.50: what Home used to say, on the Work list: only what needs someone's attention (data, machines), in words
     async strip() {

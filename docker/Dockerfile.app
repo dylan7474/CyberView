@@ -10,6 +10,7 @@ COPY server/app.py server/users.py server/automox.py server/qualys.py server/eol
 COPY server/login.html /app/static/login.html
 COPY index.html app.js /app/static/
 COPY new/index.html /app/static/new/index.html
+COPY prototype/worklist.html /app/static/prototype/worklist.html
 USER portal
 WORKDIR /app
 ENV STATIC_DIR=/app/static PYTHONUNBUFFERED=1

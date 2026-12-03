@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CyberView · Work list prototype</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#15181d; --t2:#4d5562; --muted:#7a828f; --line:#e3e6eb; --line-strong:#c7ccd4; --acc:#2563eb; --accbg:#e8efff; --bad:#b42318; --badbg:#fdecea; --warn:#8a5a00; --warnbg:#fff4d6; --ok:#146c2e; --okbg:#e6f4ea; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:10px 24px; display:flex; gap:16px; align-items:center; position:sticky; top:0; z-index:5; }
+  header .brand { font-weight:800; font-size:17px; }
+  header .tag { font-size:12px; background:var(--warnbg); color:var(--warn); border:1px solid #f0d28a; border-radius:6px; padding:2px 8px; font-weight:700; }
+  header .sp { flex:1; }
+  main { max-width:1500px; margin:0 auto; padding:18px 24px 60px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:0; }
+  .t2 { color:var(--t2); } .muted { color:var(--muted); } .small { font-size:13px; } .tiny { font-size:12px; } .mono { font-variant-numeric: tabular-nums; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; }
+  .pad { padding:14px 16px; } .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; } .between { justify-content:space-between; }
+  .mb { margin-bottom:12px; }
+  .btn { border:1px solid var(--line-strong); background:#fff; border-radius:8px; padding:6px 12px; font:inherit; font-weight:600; cursor:pointer; color:var(--ink); }
+  .btn:hover { border-color:var(--acc); } .btn.primary { background:var(--acc); color:#fff; border-color:var(--acc); } .btn.sm { padding:3px 9px; font-size:13px; }
+  .linkbtn { background:none; border:0; color:var(--acc); text-decoration:underline; cursor:pointer; font:inherit; padding:0; }
+  .in { border:1px solid var(--line-strong); border-radius:8px; padding:6px 9px; font:inherit; background:#fff; }
+  .note { background:var(--accbg); border:1px solid #c8d7fb; border-radius:10px; padding:10px 14px; }
+  table { border-collapse:collapse; width:100%; }
+  th { text-align:left; font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--t2); background:#f1f3f6; padding:8px 10px; white-space:nowrap; position:sticky; top:0; }
+  td { padding:8px 10px; border-top:1px solid var(--line); vertical-align:top; }
+  tr.click { cursor:pointer; } tr.click:hover td { background:#f8faff; }
+  .scroll { overflow:auto; max-height:70vh; }
+  .fbtn { border:1px solid transparent; background:none; cursor:pointer; padding:0 4px; border-radius:5px; font-size:12px; color:var(--t2); }
+  .fbtn.on { background:var(--acc); color:#fff; font-weight:800; }
+  .chip { display:inline-flex; gap:4px; align-items:center; border:1px solid var(--line-strong); border-radius:999px; padding:1px 9px; font-size:12px; background:#fff; white-space:nowrap; }
+  .chip.hot { background:var(--badbg); border-color:#f3b8b2; color:var(--bad); font-weight:700; }
+  .fchip { border:1px solid var(--acc); background:var(--accbg); border-radius:999px; padding:3px 10px; font-size:13px; cursor:pointer; }
+  .p { display:inline-block; font-weight:800; border-radius:6px; padding:1px 7px; font-size:12px; border:1px solid; }
+  .p1 { color:var(--bad); background:var(--badbg); border-color:#f3b8b2; } .p2 { color:#9a3c00; background:#fff0e3; border-color:#f6c9a4; } .p3 { color:var(--warn); background:var(--warnbg); border-color:#f0d28a; } .p4 { color:var(--t2); background:#eef0f3; border-color:var(--line-strong); }
+  .shortcuts { display:flex; gap:6px; flex-wrap:wrap; }
+  .shortcuts button[aria-pressed="true"] { background:var(--acc); color:#fff; border-color:var(--acc); }
+  /* the Excel-style filter panel */
+  #fpop { position:absolute; z-index:50; width:300px; background:#fff; border:1px solid var(--line-strong); border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.18); padding:10px; }
+  #fpop .sec { border-top:1px solid var(--line); padding-top:8px; margin-top:8px; }
+  #fpop .vals { max-height:220px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:4px 6px; }
+  #fpop label { display:flex; gap:6px; align-items:center; padding:2px 0; font-size:13px; cursor:pointer; }
+  #fpop label .n { margin-left:auto; color:var(--muted); font-size:12px; }
+  #fpop .sortb { display:block; width:100%; text-align:left; border:0; background:none; padding:4px 6px; border-radius:6px; cursor:pointer; font:inherit; }
+  #fpop .sortb:hover { background:#f1f3f6; }
+  /* detail page */
+  .dhead { display:flex; gap:12px; align-items:flex-start; }
+  .tabs { display:flex; gap:6px; margin:12px 0; }
+  .tabs button[aria-selected="true"] { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .strip { border-left:4px solid var(--acc); }
+  .grid { display:grid; gap:10px; } .g3 { grid-template-columns:repeat(3,1fr); } .g6 { grid-template-columns:repeat(6,1fr); }
+  .form label { display:block; font-size:12px; font-weight:700; color:var(--t2); margin-bottom:3px; }
+  .form .in { width:100%; }
+  .answer { border:2px solid var(--acc); }
+  .eyebrow { font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--acc); }
+  .big { font-size:19px; font-weight:800; margin:2px 0 6px; }
+  .proto { background:var(--warnbg); border:1px solid #f0d28a; border-radius:10px; padding:10px 14px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">CyberView</span><span class="tag">PROTOTYPE · made-up data · nothing is saved to the real site</span>
+  <span class="sp"></span>
+  <label class="small">Signed in as <select class="in" id="me" onchange="P.setMe(this.value)"></select></label>
+  <a class="small" href="/">Back to CyberView</a>
+</header>
+<main id="page"></main>
+<div id="fpop" hidden></div>
+<script>
+'use strict';
+// =====================================================================================================
+// MADE-UP DATA (no real machines, teams' names only as examples)
+// =====================================================================================================
+const TEAMS = ['Platform', 'CORP', 'NOPS', 'Network'];
+const PEOPLE = { Sam: 'Platform', Alex: 'Platform', Priya: 'CORP', Jordan: 'NOPS', Chris: 'Network' };
+let rnd = 7; const R = () => (rnd = (rnd * 16807) % 2147483647) / 2147483647;
+const pick = (a) => a[Math.floor(R() * a.length)];
+const MACHINES = [];
+const OSES = { Platform: ['Windows Server 2019', 'Windows Server 2022', 'RHEL 8', 'RHEL 9', 'VMware ESXi 7'], CORP: ['Windows 11', 'Windows 10', 'macOS 14'], NOPS: ['RHEL 8', 'F5 BIG-IP', 'Ubuntu 22.04'], Network: ['Cisco IOS XE', 'FortiOS 7', 'Windows Server 2019'] };
+const PFX = { Platform: 'plat-srv', CORP: 'corp-lt', NOPS: 'nops-node', Network: 'net-core' };
+TEAMS.forEach(t => { for (let i = 1; i <= 30; i++) MACHINES.push({ name: `${PFX[t]}${String(i).padStart(2, '0')}`, team: t, os: pick(OSES[t]) }); });
+const FIXES_SRC = [
+  ['P1', 'EOL/Obsolete Operating System: VMware ESXi 7.x Detected', 'Upgrade to a supported version of ESXi (8.0 U2 or later).', 'VMware ESXi 7', '⚑ exploited', 'Fix'],
+  ['P1', 'OpenSSH Remote Code Execution (regreSSHion)', 'Upgrade OpenSSH to 9.8p1 or the vendor-patched package.', 'RHEL', '⚑ CISA KEV', 'Fix'],
+  ['P1', 'Microsoft Windows Security Update for November 2026', 'Install the November 2026 cumulative update (KB5044281 / KB5044284).', 'Windows Server', '⚑ CISA KEV', 'Fix'],
+  ['P1', 'Fortinet FortiOS SSL-VPN Heap Overflow', 'Upgrade FortiOS to 7.4.5 or later.', 'FortiOS', '⚑ CISA KEV', 'Fix'],
+  ['P2', 'Birthday attacks against TLS ciphers with 64bit block size (Sweet32)', 'Disable 3DES and other 64-bit block ciphers in the TLS settings.', 'Windows Server', '', 'Fix'],
+  ['P2', 'Google Chrome Security Update', 'Update Chrome to 131.0.6778.86 or later.', 'Windows 1', '', 'Fix'],
+  ['P2', 'Red Hat Update for kernel (RHSA-2026:4412)', 'Run dnf update kernel and reboot.', 'RHEL', '', 'Fix'],
+  ['P2', 'Cisco IOS XE Web UI Privilege Escalation', 'Upgrade IOS XE to 17.9.4a or disable the HTTP server.', 'Cisco', '⚑ exploited', 'Fix'],
+  ['P3', 'SSL Certificate - Signature Verification Failed', 'Replace the certificate with one signed by a trusted CA.', '', '', 'Fix'],
+  ['P3', 'Enabled Cached Logon Credential', 'Set CachedLogonsCount to 0 or 1 by group policy.', 'Windows', '', 'Fix'],
+  ['P3', 'Python (Pip) Security Update for setuptools', 'Upgrade setuptools to 70.0.0 or later.', 'RHEL', '', 'Fix'],
+  ['P3', 'Ubuntu Security Notification for OpenSSL', 'Run apt upgrade openssl.', 'Ubuntu', '', 'Fix'],
+  ['P3', 'macOS Sonoma 14.7 Security Update', 'Update macOS to 14.7.1.', 'macOS', '', 'Fix'],
+  ['P4', 'TCP Timestamps Information Disclosure', 'Disable TCP timestamps where policy allows.', '', '', 'Fix'],
+  ['P4', 'ICMP Timestamp Request', 'Block ICMP timestamp requests at the firewall.', '', '', 'Fix'],
+  ['P4', 'F5 BIG-IP Configuration Utility Information Disclosure', 'Restrict the configuration utility to the management network.', 'F5', '', 'Fix'],
+];
+const day = 864e5, NOW = Date.now();
+let qid = 105000;
+const FIXES = FIXES_SRC.map(([p, title, sol, osHint, exp, kind], i) => {
+  const cand = MACHINES.filter(m => !osHint || m.os.includes(osHint));
+  const ms = cand.filter(() => R() < (osHint ? 0.6 : 0.25)).slice(0, 30);
+  if (!ms.length) ms.push(cand[0] || MACHINES[i]);
+  const dueIn = { P1: 14, P2: 30, P3: 60, P4: 120 }[p] - Math.floor(R() * 40);
+  return { id: 'f' + i, qid: String(qid += 37 + i), p, title, sol, exp, kind, machines: ms.map(m => m.name),
+           due: NOW + dueIn * day, found: NOW - (20 + Math.floor(R() * 200)) * day,
+           ax: Object.fromEntries(ms.map(m => [m.name, /Windows|RHEL/.test(m.os) ? pick(['⟳ Automox will patch', '⟳ Automox will patch', '✎ By hand', '⚠ Automox blocked']) : '✎ By hand'])) };
+});
+// an end-of-life OS ticket and a machine ticket: kinds that are not a single fix
+FIXES.push({ id: 'eol1', qid: '', p: 'P2', title: 'End of life: Windows Server 2012 R2 (support ended 10 Oct 2023)', sol: 'Upgrade to Windows Server 2022 or retire the machine.', exp: '', kind: 'End of life', machines: ['net-core07', 'net-core12', 'plat-srv23'], due: NOW + 25 * day, found: NOW - 400 * day, ax: {} });
+FIXES.push({ id: 'mach1', qid: '', p: 'P2', title: 'Everything open on plat-srv04', sol: 'Work through the open fixes on this machine.', exp: '', kind: 'Machine', machines: ['plat-srv04'], due: NOW + 20 * day, found: NOW - 90 * day, ax: {} });
+// tickets: { id, fix, assignee, team, status, due, assets: {name: state} }
+let TICKETS = [
+  { id: 'TASK-0102', fix: 'f0', assignee: 'Sam', status: 'In progress', share: 0.75 },
+  { id: 'TASK-0103', fix: 'f1', assignee: 'Alex', status: 'Open', share: 0.5 },
+  { id: 'TASK-0104', fix: 'f1', assignee: 'Jordan', status: 'Planned', share: 0.3, teamOnly: 'NOPS' },
+  { id: 'TASK-0105', fix: 'f2', assignee: 'Sam', status: 'Open', share: 0.4 },
+  { id: 'TASK-0106', fix: 'f3', assignee: 'Chris', status: 'In progress', share: 1 },
+  { id: 'TASK-0107', fix: 'f5', assignee: 'Priya', status: 'Fixed, awaiting scan', share: 1 },
+  { id: 'TASK-0108', fix: 'f7', assignee: 'Chris', status: 'Open', share: 0.6, overdue: true },
+  { id: 'TASK-0109', fix: 'f9', assignee: '', status: 'Open', share: 0.5 },
+  { id: 'TASK-0110', fix: 'eol1', assignee: 'Chris', status: 'Planned', share: 1 },
+  { id: 'TASK-0111', fix: 'mach1', assignee: 'Sam', status: 'In progress', share: 1 },
+  { id: 'TASK-0090', fix: 'f12', assignee: 'Priya', status: 'Verified', share: 1, closed: true },
+  { id: 'TASK-0091', fix: 'f14', assignee: 'Alex', status: 'Cancelled', share: 0.5, closed: true },
+].map(t => {
+  const f = FIXES.find(x => x.id === t.fix);
+  const ms = f.machines.filter(n => !t.teamOnly || MACHINES.find(m => m.name === n).team === t.teamOnly);
+  const mine = ms.slice(0, Math.max(1, Math.round(ms.length * t.share)));
+  const assets = Object.fromEntries(mine.map((n, i) => [n, t.closed ? (t.status === 'Verified' ? 'verified' : 'left out') : t.status === 'Fixed, awaiting scan' ? 'fixed' : i % 4 === 3 ? 'fixed' : 'open']));
+  const team = t.assignee ? PEOPLE[t.assignee] : (MACHINES.find(m => m.name === mine[0]) || {}).team;
+  return { ...t, team, due: t.overdue ? NOW - 6 * day : f.due, assets, comments: t.closed ? [] : [{ by: t.assignee || 'Sam', at: NOW - 3 * day, text: 'Change raised, waiting for the window.' }] };
+});
+// finished work: the fixes of closed tickets are no longer open (their rows only appear when asked for)
+FIXES.forEach(f => { f.closedOnly = TICKETS.some(t => t.fix === f.id && t.closed) && !TICKETS.some(t => t.fix === f.id && !t.closed) && ['f12', 'f14'].includes(f.id); });
+const mach = (n) => MACHINES.find(m => m.name === n) || { name: n, team: '?', os: '?' };
+
+// =====================================================================================================
+// THE WORK LIST ROWS: one row per fix (or end-of-life / machine ticket), with the ticket columns
+// =====================================================================================================
+function rows() {
+  return FIXES.map(f => {
+    const tix = TICKETS.filter(t => t.fix === f.id);
+    const open = tix.filter(t => !t.closed);
+    const tracked = new Set(open.flatMap(t => Object.keys(t.assets)));
+    const untracked = f.machines.filter(n => !tracked.has(n)).length;
+    const teams = [...new Set(f.machines.map(n => mach(n).team))];
+    const dueDays = Math.round((f.due - NOW) / day);
+    return { f, tix, open,
+      v: {   // each column's value(s): what the filter lists, sorts and matches on (several values: matches any)
+        p: [f.p], kind: [f.kind], fix: [f.title], team: teams, machines: [f.closedOnly ? 0 : f.machines.length],
+        due: [f.closedOnly ? null : dueDays], automox: f.kind === 'Fix' ? [...new Set(Object.values(f.ax))] : ['– Not Automox'],
+        tracking: [!open.length ? '○ Not tracked' : untracked ? '◐ Partly tracked' : '● Fully tracked'],
+        ticket: tix.length ? tix.map(t => t.id) : ['– No ticket'], assignee: tix.length ? tix.map(t => t.assignee || '– Unassigned') : ['– No ticket'],
+        status: tix.length ? tix.map(t => t.status) : ['– No ticket'],
+        machine: f.machines },
+      untracked };
+  });
+}
+const COLS = [
+  { k: 'p', label: 'Priority', type: 'set' }, { k: 'kind', label: 'Kind', type: 'set' }, { k: 'fix', label: 'Fix', type: 'text' },
+  { k: 'team', label: 'Team', type: 'set' }, { k: 'machines', label: 'Machines', type: 'num' }, { k: 'due', label: 'Due (days)', type: 'num' },
+  { k: 'automox', label: 'Automox', type: 'set' }, { k: 'tracking', label: 'Tracking', type: 'set' }, { k: 'ticket', label: 'Ticket', type: 'set' },
+  { k: 'assignee', label: 'Assignee', type: 'set' }, { k: 'status', label: 'Ticket status', type: 'set' },
+];
+const CLOSED = ['Verified', 'Cancelled', 'Risk accepted'];
+
+// =====================================================================================================
+// THE FILTERS (the classic site's / Excel's): kept in this browser
+// =====================================================================================================
+const P = {
+  me: localStorage.getItem('proto.me') || 'Sam',
+  F: JSON.parse(localStorage.getItem('proto.wl') || '{}'),     // { col: {kind:'set', vals:[]} | {kind:'text', q} | {kind:'num', min, max} }
+  sort: JSON.parse(localStorage.getItem('proto.sort') || 'null'),
+  q: localStorage.getItem('proto.q') || '',
+  view: 'list', open: null, tab: 'mach', tkSel: null,
+  MF: JSON.parse(localStorage.getItem('proto.mf') || '{}'), mq: '',
+  save() { localStorage.setItem('proto.wl', JSON.stringify(this.F)); localStorage.setItem('proto.sort', JSON.stringify(this.sort)); localStorage.setItem('proto.q', this.q); localStorage.setItem('proto.mf', JSON.stringify(this.MF)); },
+  setMe(v) { this.me = v; localStorage.setItem('proto.me', v); draw(); },
+};
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function pass(f, vals) {
+  if (!f) return true;
+  if (f.kind === 'set') return vals.some(v => f.vals.includes(String(v ?? '–')));
+  if (f.kind === 'text') return vals.some(v => String(v).toLowerCase().includes(f.q.toLowerCase()));
+  if (f.kind === 'num') return vals.some(v => v !== null && (f.min === '' || f.min === undefined || v >= +f.min) && (f.max === '' || f.max === undefined || v <= +f.max));
+  return true;
+}
+// finished work (only closed tickets, nothing open) shows only when the Ticket status filter asks for a closed status
+function showClosed(F) { return F.status && F.status.kind === 'set' && F.status.vals.some(v => CLOSED.includes(v)); }
+function applyF(list, F, q, skip) {
+  return list.filter(r => (!r.f.closedOnly || showClosed(F)) && Object.entries(F).every(([k, f]) => k === skip || pass(f, r.v[k]))
+    && (!q || r.v.machine.some(n => n.toLowerCase().includes(q.toLowerCase()))));
+}
+function sortRows(list, S) {
+  if (!S) return list;
+  return list.slice().sort((a, b) => { const x = a.v[S.k][0], y = b.v[S.k][0]; const c = (x === null) - (y === null) || (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })); return S.dir * c; });
+}
+
+// =====================================================================================================
+// DRAWING
+// =====================================================================================================
+const SHORTCUTS = [
+  ['mine', '● My tickets', () => ({ assignee: { kind: 'set', vals: [P.me] } })],
+  ['team', "My team's tickets", () => ({ team: { kind: 'set', vals: [PEOPLE[P.me]] }, tracking: { kind: 'set', vals: ['◐ Partly tracked', '● Fully tracked'] } })],
+  ['free', '○ Nobody has picked up', () => ({ tracking: { kind: 'set', vals: ['○ Not tracked', '◐ Partly tracked'] } })],
+  ['od', '✖ Overdue', () => ({ due: { kind: 'num', min: '', max: -1 } })],
+  ['all', 'Everything open', () => ({})],
+];
+const same = (a, b) => JSON.stringify(Object.keys(a).sort().map(k => [k, a[k]])) === JSON.stringify(Object.keys(b).sort().map(k => [k, b[k]]));
+function pBadge(p) { return `<span class="p p${p[1]}">${p === 'P1' ? '▲▲ ' : p === 'P2' ? '▲ ' : p === 'P3' ? '■ ' : '▽ '}${p}</span>`; }
+function dueTxt(d) { if (d === null) return '<span class="muted">–</span>'; return d < 0 ? `<strong>✖ ${-d} d overdue</strong>` : `due in ${d} d`; }
+function filterDesc(k, f) {
+  const c = COLS.find(x => x.k === k) || { label: k === 'machine' ? 'Machine' : k };
+  if (f.kind === 'set') return `${c.label}: ${f.vals.length <= 2 ? f.vals.join(', ') : f.vals.length + ' values'}`;
+  if (f.kind === 'text') return `${c.label} contains "${f.q}"`;
+  return `${c.label}: ${f.min !== '' && f.min !== undefined ? '≥ ' + f.min : ''}${f.min !== '' && f.min !== undefined && f.max !== '' && f.max !== undefined ? ' and ' : ''}${f.max !== '' && f.max !== undefined ? '≤ ' + f.max : ''}`;
+}
+function draw() {
+  document.getElementById('me').innerHTML = Object.keys(PEOPLE).map(n => `<option ${n === P.me ? 'selected' : ''}>${n}</option>`).join('');
+  document.getElementById('page').innerHTML = P.view === 'list' ? listHTML() : detailHTML();
+}
+function th(c, F, onCol) {
+  const on = !!F[c.k], s = P.sort && P.sort.k === c.k ? (P.sort.dir > 0 ? ' ↑' : ' ↓') : '';
+  return `<th>${c.label}${s} <button class="fbtn ${on ? 'on' : ''}" onclick="event.stopPropagation(); openPop('${onCol}', '${c.k}', this)" aria-label="Filter ${c.label}">▾${on ? ' on' : ''}</button></th>`;
+}
+function listHTML() {
+  const all = rows(), list = sortRows(applyF(all, P.F, P.q), P.sort);
+  const hiddenClosed = all.filter(r => r.f.closedOnly).length;
+  const chips = Object.entries(P.F).map(([k, f]) => `<button class="fchip" onclick="setF('${k}', null)" title="Remove this filter">${esc(filterDesc(k, f))} ✕</button>`).join(' ');
+  const sc = SHORTCUTS.map(([id, label, fn]) => `<button class="btn sm" aria-pressed="${same(P.F, fn())}" onclick="P.F = SHORTCUTS.find(s => s[0] === '${id}')[2](); P.save(); draw()">${label}</button>`).join('');
+  return `<div class="proto mb small"><strong>This is a prototype.</strong> One page: every “view” is just filters on the columns. Try the shortcut buttons, then open a ▾ on any column (sort, search, tick values, ranges). Filters stay when you reload. Change “Signed in as” to see someone else's tickets. Click a row for the detail page.</div>
+    <div class="row between mb"><div><h1>Work list</h1><div class="t2 small">Every open fix, worst first, with who is fixing it.</div></div>
+      <div class="row"><input class="in" type="search" placeholder="Machine name…" value="${esc(P.q)}" oninput="P.q=this.value; P.save(); clearTimeout(window._t); window._t=setTimeout(draw, 200)" aria-label="Search machine name" style="width:220px">
+      <button class="btn" onclick="csv()">⤓ CSV (${list.length} rows, all columns)</button></div></div>
+    <div class="row mb"><span class="small t2">Shortcuts (they only set filters):</span><div class="shortcuts">${sc}</div></div>
+    ${chips || P.q ? `<div class="row mb"><span class="small t2">Filters:</span> ${chips} ${P.q ? `<button class="fchip" onclick="P.q=''; P.save(); draw()">Machine contains "${esc(P.q)}" ✕</button>` : ''} <button class="linkbtn small" onclick="P.F={}; P.q=''; P.save(); draw()">Clear all</button></div>` : ''}
+    <div class="card"><div class="scroll"><table><thead><tr>${COLS.map(c => th(c, P.F, 'wl')).join('')}<th></th></tr></thead><tbody>
+    ${list.map(r => { const f = r.f, mine = r.tix.find(t => t.assignee === P.me && !t.closed);
+      return `<tr class="click" onclick="openRow('${f.id}', ${mine ? `'${mine.id}'` : 'null'})">
+        <td>${pBadge(f.p)}</td><td class="small">${esc(f.kind)}</td>
+        <td><strong>${esc(f.title)}</strong>${f.qid ? `<div class="tiny muted">QID ${f.qid}</div>` : ''}${f.exp ? ` <span class="chip hot">${esc(f.exp)}</span>` : ''}</td>
+        <td class="small">${r.v.team.map(esc).join('<br>')}</td><td class="mono">${r.v.machines[0]}</td><td class="small">${dueTxt(r.v.due[0])}</td>
+        <td class="small">${r.v.automox.map(esc).join('<br>')}</td>
+        <td class="small">${esc(r.v.tracking[0])}${r.open.length && r.untracked ? `<div class="tiny">${r.untracked} machine${r.untracked === 1 ? '' : 's'} in no ticket</div>` : ''}</td>
+        <td class="small">${r.tix.map(t => `<div><strong>${t.id}</strong></div>`).join('') || '<span class="muted">–</span>'}</td>
+        <td class="small">${r.tix.map(t => `<div>${t.assignee === P.me ? '<strong>● you</strong>' : esc(t.assignee || '– unassigned')}</div>`).join('') || '<span class="muted">–</span>'}</td>
+        <td class="small">${r.tix.map(t => `<div>${esc(t.status)}</div>`).join('') || '<span class="muted">–</span>'}</td>
+        <td><span class="btn sm">${mine ? 'My ticket →' : 'Open →'}</span></td></tr>`; }).join('') || `<tr><td colspan="12" class="pad muted">Nothing matches these filters.</td></tr>`}
+    </tbody></table></div></div>
+    <p class="tiny muted">${list.length} of ${all.length - (showClosed(P.F) ? 0 : hiddenClosed)} rows.${!showClosed(P.F) && hiddenClosed ? ` ${hiddenClosed} finished ticket${hiddenClosed === 1 ? ' is' : 's are'} hidden: tick Verified or Cancelled in Ticket status ▾ to see them.` : ''}</p>`;
+}
+function setF(k, f) { if (f) P.F[k] = f; else delete P.F[k]; P.save(); draw(); }
+function setMF(k, f) { if (f) P.MF[k] = f; else delete P.MF[k]; P.save(); draw(); }
+
+// ---------- the ▾ panel: sort, search in the list, tick values (with counts), contains, range
+function openPop(where, k, btn) {
+  const isWL = where === 'wl', C = (isWL ? COLS : MCOLS).find(c => c.k === k), F = isWL ? P.F : P.MF;
+  const base = isWL ? applyF(rows(), F, P.q, k) : mrowsFiltered(k);
+  const counts = new Map();
+  base.forEach(r => [...new Set(r.v[k].map(v => String(v ?? '–')))].forEach(v => counts.set(v, (counts.get(v) || 0) + 1)));
+  // every value the column can have, even with 0 rows left (as in the classic site)
+  (isWL ? rows() : mrows()).forEach(r => r.v[k].forEach(v => { const s = String(v ?? '–'); if (!counts.has(s)) counts.set(s, 0); }));
+  const cur = F[k] || null, vals = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+  const ticked = (v) => !cur || cur.kind !== 'set' ? true : cur.vals.includes(v);
+  const pop = document.getElementById('fpop'), r = btn.getBoundingClientRect();
+  pop.style.left = Math.min(window.innerWidth - 320, r.left + window.scrollX - 10) + 'px'; pop.style.top = (r.bottom + window.scrollY + 4) + 'px';
+  pop.innerHTML = `<div class="row between"><strong>${esc(C.label)}</strong><button class="linkbtn small" onclick="closePop()">Close</button></div>
+    <div class="sec"><button class="sortb" onclick="doSort('${where}','${k}',1)">↑ Sort ${C.type === 'num' ? 'smallest to largest' : 'A to Z'}</button><button class="sortb" onclick="doSort('${where}','${k}',-1)">↓ Sort ${C.type === 'num' ? 'largest to smallest' : 'Z to A'}</button></div>
+    ${C.type === 'num' ? `<div class="sec"><div class="small t2">Between</div><div class="row"><input class="in" id="fmin" style="width:90px" placeholder="min" value="${esc(cur && cur.kind === 'num' ? cur.min : '')}"> and <input class="in" id="fmax" style="width:90px" placeholder="max" value="${esc(cur && cur.kind === 'num' ? cur.max : '')}"></div>${k === 'due' ? '<div class="tiny muted">Days from today: negative = overdue.</div>' : ''}</div>` : ''}
+    ${C.type === 'text' ? `<div class="sec"><div class="small t2">Contains</div><input class="in" id="fq" style="width:100%" value="${esc(cur && cur.kind === 'text' ? cur.q : '')}"></div>` : ''}
+    ${C.type !== 'num' || vals.length <= 40 ? `<div class="sec"><input class="in" style="width:100%" placeholder="Search the list…" oninput="document.querySelectorAll('#fpop .vals label[data-v]').forEach(l => l.hidden = !l.dataset.v.toLowerCase().includes(this.value.toLowerCase()))">
+      <div class="vals" style="margin-top:6px"><label><input type="checkbox" id="fall" ${!cur || cur.kind !== 'set' ? 'checked' : ''} onchange="document.querySelectorAll('#fpop .vals input[data-v]').forEach(c => { if (!c.closest('label').hidden) c.checked = this.checked; })"> <em>(Select all)</em></label>
+      ${vals.map(([v, n]) => `<label data-v="${esc(v)}"><input type="checkbox" data-v="${esc(v)}" ${ticked(v) ? 'checked' : ''}> ${esc(v)} <span class="n">${n}</span></label>`).join('')}</div></div>` : ''}
+    <div class="sec row between"><button class="linkbtn small" onclick="${isWL ? 'setF' : 'setMF'}('${k}', null); closePop()">Clear this filter</button><button class="btn primary sm" onclick="okPop('${where}','${k}','${C.type}')">OK</button></div>`;
+  pop.hidden = false;
+}
+function okPop(where, k, type) {
+  const set = where === 'wl' ? setF : setMF, $ = (id) => document.getElementById(id);
+  if (type === 'num' && ($('fmin').value !== '' || $('fmax').value !== '')) { closePop(); return set(k, { kind: 'num', min: $('fmin').value, max: $('fmax').value }); }
+  if (type === 'text' && $('fq').value.trim()) { closePop(); return set(k, { kind: 'text', q: $('fq').value.trim() }); }
+  const boxes = [...document.querySelectorAll('#fpop .vals input[data-v]')], on = boxes.filter(c => c.checked).map(c => c.dataset.v);
+  closePop(); set(k, boxes.length && on.length < boxes.length ? { kind: 'set', vals: on } : null);
+}
+function closePop() { document.getElementById('fpop').hidden = true; }
+function doSort(where, k, dir) { if (where === 'wl') P.sort = { k, dir }; else P.msort = { k, dir }; P.save(); closePop(); draw(); }
+document.addEventListener('click', (e) => { const p = document.getElementById('fpop'); if (!p.hidden && !p.contains(e.target) && !e.target.classList.contains('fbtn')) closePop(); });
+
+// ---------- CSV: every row the filters leave, every column
+function csv() {
+  const list = sortRows(applyF(rows(), P.F, P.q), P.sort), q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const out = [['Priority', 'Kind', 'Fix', 'QID', 'Team', 'Machines', 'Due (days)', 'Automox', 'Tracking', 'Tickets', 'Assignees', 'Ticket status', 'Machine names'].map(q).join(',')]
+    .concat(list.map(r => [r.f.p, r.f.kind, r.f.title, r.f.qid, r.v.team.join('; '), r.v.machines[0], r.v.due[0] ?? '', r.v.automox.join('; '), r.v.tracking[0], r.v.ticket.join('; '), r.v.assignee.join('; '), r.v.status.join('; '), r.f.machines.join('; ')].map(q).join(',')));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + out.join('\r\n')], { type: 'text/csv' })); a.download = 'worklist-prototype.csv'; a.click();
+}
+
+// =====================================================================================================
+// THE DETAIL PAGE: the fix, and the ticket strip when you open it as (or choose) a ticket
+// =====================================================================================================
+const MCOLS = [{ k: 'machine', label: 'Machine', type: 'text' }, { k: 'team', label: 'Team', type: 'set' }, { k: 'os', label: 'OS', type: 'set' }, { k: 'automox', label: 'Automox', type: 'set' },
+  { k: 'age', label: 'Age (days)', type: 'num' }, { k: 'ticket', label: 'Ticket', type: 'set' }, { k: 'assignee', label: 'Assignee', type: 'set' }, { k: 'state', label: 'State', type: 'set' }];
+function openRow(fid, tid) { P.view = 'detail'; P.open = fid; P.tkSel = tid; P.tab = 'mach'; window.scrollTo(0, 0); draw(); }
+function mrows() {
+  const f = FIXES.find(x => x.id === P.open), tix = TICKETS.filter(t => t.fix === f.id);
+  return f.machines.map(n => { const m = mach(n), t = tix.find(x => x.assets[n] && !x.closed) || tix.find(x => x.assets[n]);
+    return { n, m, t, v: { machine: [n], team: [m.team], os: [m.os], automox: [f.ax[n] || '– Not Automox'], age: [Math.round((NOW - f.found) / day) + (n.length % 9)],
+      ticket: [t ? t.id : '– No ticket'], assignee: [t ? (t.assignee || '– Unassigned') : '– No ticket'], state: [t ? t.assets[n] : '○ not in a ticket'] } }; });
+}
+function mrowsFiltered(skip) { return mrows().filter(r => Object.entries(P.MF).every(([k, f]) => k === skip || pass(f, r.v[k])) && (!P.mq || r.n.toLowerCase().includes(P.mq.toLowerCase()))); }
+function detailHTML() {
+  const f = FIXES.find(x => x.id === P.open), tix = TICKETS.filter(t => t.fix === f.id), T = tix.find(t => t.id === P.tkSel) || null;
+  const list = mrowsFiltered(null).sort((a, b) => P.msort ? P.msort.dir * String(a.v[P.msort.k][0]).localeCompare(String(b.v[P.msort.k][0]), undefined, { numeric: true }) : 0);
+  const mchips = Object.entries(P.MF).map(([k, ff]) => `<button class="fchip" onclick="setMF('${k}', null)">${esc(filterDesc(k, ff).replace(/^[a-z]+/, x => (MCOLS.find(c => c.k === k) || {}).label || x))} ✕</button>`).join(' ');
+  const untracked = f.machines.filter(n => !tix.some(t => !t.closed && t.assets[n])).length;
+  const tabs = [['mach', `Machines (${f.machines.length})`], ['how', 'How to fix'], ['bg', 'Background'], ['act', `Activity (${tix.length})`]];
+  return `<div class="row mb"><button class="btn" onclick="P.view='list'; draw()">← Back to the Work list</button><span class="tiny muted">(the list keeps its filters)</span></div>
+    <div class="card pad mb"><div class="dhead"><div style="flex:1"><div class="eyebrow">${T ? `Ticket ${T.id} · ` : ''}${esc(f.kind)}${f.qid ? ' · QID ' + f.qid : ''}</div><h1>${esc(f.title)}</h1>
+      <div class="row">${pBadge(f.p)} ${f.exp ? `<span class="chip hot">${esc(f.exp)}</span>` : ''} <span class="small t2">${dueTxt(Math.round((f.due - NOW) / day))}</span></div></div></div></div>
+    ${tix.length ? `<div class="row mb"><span class="small t2">Tickets for this ${f.kind === 'Fix' ? 'fix' : 'work'}:</span>${tix.map(t => `<button class="btn sm ${T && T.id === t.id ? 'primary' : ''}" onclick="P.tkSel='${t.id}'; draw()">${t.id} · ${t.assignee === P.me ? '● you' : esc(t.assignee || 'unassigned')} · ${esc(t.status)}</button>`).join('')}${T ? `<button class="linkbtn small" onclick="P.tkSel=null; draw()">Show the fix without a ticket</button>` : ''}</div>` : ''}
+    ${T ? `<div class="card pad mb strip"><div class="row between"><h2>Ticket ${T.id}</h2><span class="small t2">${Object.values(T.assets).filter(s => s === 'fixed' || s === 'verified').length} of ${Object.keys(T.assets).length} machines fixed</span></div>
+      <div class="grid g6 form" style="margin-top:8px">
+        <div><label>Status</label><select class="in">${['Open', 'Planned', 'In progress', 'Fixed, awaiting scan', 'Verified', 'Risk accepted', 'Cancelled'].map(s => `<option ${s === T.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+        <div><label>Assignee</label><select class="in"><option value="">Unassigned</option>${Object.keys(PEOPLE).map(p => `<option ${p === T.assignee ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
+        <div><label>Due</label><input class="in" type="date" value="${new Date(T.due).toISOString().slice(0, 10)}"></div>
+        <div><label>Team</label><select class="in">${TEAMS.map(t => `<option ${t === T.team ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div style="grid-column:span 2"><label>Change / ticket ref</label><input class="in" placeholder="CHG…"></div></div>
+      <div class="row" style="margin-top:10px"><button class="btn primary" onclick="alert('Prototype: nothing is saved.')">Save changes</button></div></div>` : ''}
+    <div class="card pad mb answer"><div class="eyebrow">The fix</div><div class="big">${esc(f.sol)}</div>
+      <div class="row small t2">${f.machines.length} machines · ${untracked ? `◐ ${untracked} in no ticket` : '● every machine is in a ticket'}</div>
+      <div class="row" style="margin-top:8px">${untracked ? `<button class="btn primary" onclick="takeIt('${f.id}')">Take it: the ${untracked} machine${untracked === 1 ? '' : 's'} in no ticket, for ${esc(P.me)}</button>` : ''}<button class="btn" onclick="alert('Prototype: the machine list download')">⤓ Machine list</button><button class="btn" onclick="alert('Prototype: accept risk')">⚖ Accept risk</button></div></div>
+    <div class="tabs" role="tablist">${tabs.map(([id, l]) => `<button class="btn" role="tab" aria-selected="${P.tab === id}" onclick="P.tab='${id}'; draw()">${l}</button>`).join('')}</div>
+    ${P.tab === 'mach' ? `<div class="card"><div class="pad row between"><h2>Machines</h2><div class="row"><input class="in" type="search" placeholder="Machine name…" value="${esc(P.mq)}" oninput="P.mq=this.value; clearTimeout(window._t); window._t=setTimeout(draw, 200)" style="width:200px">
+        ${T ? `<span class="small">Ticked: <button class="linkbtn" onclick="alert('Prototype')">mark fixed</button> · <button class="linkbtn" onclick="alert('Prototype')">mark open</button></span>` : ''}</div></div>
+      <div class="pad" style="padding-top:0"><span class="small t2">Same ▾ filters as the Work list. ${T ? `Tip: Ticket ▾ = ${T.id} shows just this ticket's machines.` : ''}</span> ${mchips} ${mchips || P.mq ? `<button class="linkbtn small" onclick="P.MF={}; P.mq=''; P.save(); draw()">Clear all</button>` : ''}</div>
+      <div class="scroll"><table><thead><tr>${T ? '<th></th>' : ''}${MCOLS.map(c => th(c, P.MF, 'm')).join('')}<th>Qualys evidence</th></tr></thead><tbody>
+      ${list.map(r => `<tr>${T ? `<td>${r.t && r.t.id === T.id ? '<input type="checkbox">' : ''}</td>` : ''}<td><strong>${r.n}</strong></td><td class="small">${r.m.team}</td><td class="small">${esc(r.m.os)}</td><td class="small">${esc(r.v.automox[0])}</td><td class="mono small">${r.v.age[0]}</td>
+        <td class="small">${r.t ? `<strong>${r.t.id}</strong>` : '<span class="muted">–</span>'}</td><td class="small">${r.t ? (r.t.assignee === P.me ? '<strong>● you</strong>' : esc(r.t.assignee || '– unassigned')) : '<span class="muted">–</span>'}</td>
+        <td class="small">${T && r.t && r.t.id === T.id ? `<select class="in">${['open', 'fixed', 'left out'].map(s => `<option ${s === r.t.assets[r.n] ? 'selected' : ''}>${s === 'open' ? '○ open' : s === 'fixed' ? '◕ fixed (awaiting scan)' : '✕ left out'}</option>`).join('')}</select>` : esc(r.v.state[0])}</td>
+        <td class="small"><details><summary>What Qualys found</summary><div class="tiny" style="white-space:pre-wrap">Version detected: 7.0.3 build 21930508\nPath: /bootbank</div></details></td></tr>`).join('') || `<tr><td colspan="10" class="pad muted">No machine matches.</td></tr>`}
+      </tbody></table></div></div>` : ''}
+    ${P.tab === 'how' ? `<div class="card pad mb"><h2>What to do</h2><ol><li>${esc(f.sol)}</li><li>Mark each machine fixed; the next Qualys scan confirms it.</li></ol></div><div class="card pad mb"><h2>The vendor's fix</h2><p class="t2">${esc(f.sol)} (Microsoft KBs, Red Hat advisories, public fix data and the AI plan appear here, as now.)</p></div>` : ''}
+    ${P.tab === 'bg' ? `<div class="card pad"><h2>What it is</h2><p class="t2">The vulnerability description, CVEs, CVSS, EPSS and exploitation, as now.</p></div>` : ''}
+    ${P.tab === 'act' ? `<div class="card pad">${tix.map(t => `<div class="mb"><strong>${t.id}</strong> · ${esc(t.assignee || 'unassigned')} · ${esc(t.status)}${t.comments.map(c => `<div class="small t2">“${esc(c.text)}” — ${esc(c.by)}, ${new Date(c.at).toLocaleDateString('en-GB')}</div>`).join('')}</div>`).join('') || '<p class="muted">No tickets or comments yet.</p>'}</div>` : ''}`;
+}
+function takeIt(fid) {
+  const f = FIXES.find(x => x.id === fid), team = PEOPLE[P.me];
+  const free = f.machines.filter(n => !TICKETS.some(t => t.fix === fid && !t.closed && t.assets[n]) && mach(n).team === team);
+  if (!free.length) return alert(`Prototype: none of the machines in no ticket is in ${team} (Take it takes your team's machines).`);
+  const id = 'TASK-' + String(200 + TICKETS.length);
+  TICKETS.push({ id, fix: fid, assignee: P.me, team, status: 'Open', due: f.due, assets: Object.fromEntries(free.map(n => [n, 'open'])), comments: [] });
+  P.tkSel = id; draw();
+}
+draw();
+</script>
+</body>
+</html>

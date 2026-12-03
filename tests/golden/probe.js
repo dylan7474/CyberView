@@ -161,7 +161,7 @@
           if (!document.querySelector('#page button.pcard.on')) bad.push('P1 card not marked');
           UI.wCard(1); await new Promise(r => setTimeout(r, 300)); await UI.render();
           if (Object.keys(UI.mfAll().work).length) bad.push('P1 card did not switch off');
-          if (document.querySelectorAll('#page th .fbtn').length !== 4) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾ filters');
+          if (document.querySelectorAll('#page th .fbtn').length !== 5) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾ filters');      // v4.65 + Tracking
           if (/Known exploited only|Overdue only/.test(document.getElementById('page').innerText)) bad.push('old filter bar still there');
           out.workFilters = bad.length ? bad.join('; ') : `ok (${combos.length} filter sets, ${all.rows.length} fixes)`;
         }
@@ -334,12 +334,12 @@
             // v4.59 the machine views: Still to fix (default) + Fixed + Left out = All
             const seg = [...document.querySelectorAll('#page .seg button')].map(b => +(b.querySelector('.mono') || { textContent: 'NaN' }).textContent.replace(/,/g, ''));
             const live = (L[0].assets || []).filter(a => !RemediationService.gone(L[0], a)), todo = live.filter(a => !['fixed', 'verified', 'excluded', 'moved'].includes(a.state)).length;
-            if (seg.length !== 4 || seg[0] + seg[1] + seg[2] !== seg[3] || seg[0] !== todo) bad.push('machine views ' + seg.join('/'));
+            if (seg.length < 4 || seg[0] + seg[1] + seg[2] !== seg[3] || seg[0] !== todo) bad.push('machine views ' + seg.join('/'));
             if (document.querySelectorAll('#page tbody tr.click').length !== todo) bad.push(`opens with ${document.querySelectorAll('#page tbody tr.click').length} machines, ${todo} still to fix`); }
           // v4.63 the task page: tabs (Machines first), the fix page's How to fix and Background for the machines still to fix,
           // the Qualys evidence kept with the task (a stand-in answer: no Qualys here), and its CSV column
-          { const tabs = [...document.querySelectorAll('#page [data-ttab]')].map(b => b.dataset.ttab).join(',');
-            if (tabs !== 'mach,how,bg,talk') bad.push('task tabs ' + tabs);
+          { const uni = !!document.querySelector('#page [data-ftab]'), tabs = [...document.querySelectorAll('#page [data-ttab], #page [data-ftab]')].map(b => b.dataset.ttab || b.dataset.ftab).join(',');
+            if (tabs !== (uni ? 'mach,how,bg,act' : 'mach,how,bg,talk')) bad.push('task tabs ' + tabs);
             const Lq = L.find(t => UI.taskQids(t).length && (t.assets || []).some(a => !['fixed', 'verified', 'excluded', 'moved'].includes(a.state) && !RemediationService.gone(t, a)));
             if (!Lq) bad.push('no open task with QIDs to check');
             else {
@@ -348,8 +348,9 @@
               window.fetch = async (u, o) => /api\/tasks\/[^/]+\/evidence/.test(String(u)) && !(o && o.method === 'POST') ? new Response(JSON.stringify({ configured: true, running: false,
                   evidence: { at: Date.now(), why: 'assigned', assignee: 'someone', by: 'x', qids: [q], asked: todo.length, missing: [], machines: { [todo[0]]: { host: '1', scan: '', d: { [q]: [{ port: '', proto: '', status: 'Active', last: '2026-11-01', text: 'Version is 9.9.9 <script>x</script>', cut: false }] } } } } }), { status: 200 }) : f0(u, o);
               try {
-                UI.taskTab = 'mach'; UI.taskMv = 'todo'; await UI.openTask(Lq.id); await new Promise(r => setTimeout(r, 500));
-                const mp = document.querySelector('[data-tpanel=mach]'), hd = mp ? mp.querySelector('thead').innerText : '';
+                UI.taskTab = 'mach'; UI.fixTab = 'mach'; UI.taskMv = 'todo'; await UI.openTask(Lq.id); await new Promise(r => setTimeout(r, 500));
+                const U = !!document.querySelector('#page [data-ftab]'), P = (id) => document.querySelector(U ? `[data-fpanel=${id}]` : `[data-tpanel=${id}]`);
+                const mp = P('mach'), hd = mp ? mp.querySelector('thead').innerText : '';
                 if (!/Qualys evidence taken .* when assigned to someone/.test(mp ? mp.innerText : '')) bad.push('task evidence bar: ' + (mp ? mp.innerText.slice(0, 120) : 'no panel'));
                 if (!/QUALYS EVIDENCE|Qualys evidence/i.test(hd)) bad.push('no evidence column');
                 if (mp && mp.querySelector('details.ev script')) bad.push('evidence text not escaped');
@@ -357,21 +358,45 @@
                 const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.taskMachCsv(); } finally { UI.download = dl; }
                 if (!/Qualys evidence \(taken/.test(got[0] || '') || !/Version is 9\.9\.9/.test(got[0] || '')) bad.push('task CSV has no evidence');
                 // How to fix: the fix page's own content (the vendor's fix + public data + AI plan) when anything is open, else the catalogue
-                const K = UI._tkFix, how = document.querySelector('[data-tpanel=how]'), bg = document.querySelector('[data-tpanel=bg]');
-                if (K && K.list.length) {
-                  const F = K.list[0], fixT = await UI.fixHTML(String(F.g.key), { embed: true, only: new Set(todo), team: 'ALL' });
-                  if (!how || !/The vendor's fix/.test(how.textContent) || !how.querySelector('#intel-box') || !how.querySelector('#ai-out')) bad.push('task How to fix lacks the fix page parts');
-                  if (fixT && F.g.machines.size !== fixT.g.machines.size) bad.push('task fix machines differ');
-                  if ([...F.g.machines].some(n => !todo.includes(n))) bad.push('task fix shows a machine not still to fix');
-                  if (!bg || !/What it is/.test(bg.textContent)) bad.push('task Background lacks What it is');
+                const how = P('how'), bg = P('bg');
+                if (U) {        // v4.65 the ticket is the fix page: the same How to fix, Background and machine table, its machines still to fix
+                  if (!how || !/The vendor's fix/.test(how.textContent) || !how.querySelector('#intel-box') || !how.querySelector('#ai-out')) bad.push('ticket How to fix lacks the fix page parts');
+                  if (!bg || !/What it is/.test(bg.textContent)) bad.push('ticket Background lacks What it is');
+                  const shownM = [...mp.querySelectorAll('tbody tr.click')].map(r => r.dataset.n);
+                  if (shownM.some(n => !todo.includes(n)) || shownM.length !== todo.length) bad.push(`ticket shows ${shownM.length} machines, ${todo.length} still to fix`);
+                  if (!document.getElementById('tk-title') || !document.querySelector('#page [onclick^="UI.taskSave"]') === UI.canEdit) bad.push('no ticket strip');
+                  if (!/STATE IN THIS TICKET/i.test(hd) || !/PRIORITY/i.test(hd) || !/AUTOMOX/i.test(hd)) bad.push('ticket table columns: ' + hd.replace(/\s+/g, ' '));
+                  // the same fix's page, without the ticket: the same How to fix text and a Tracking column naming this ticket
+                  const key = UI._fixCtx && UI._fixCtx.key; await UI.openFix(key); await new Promise(r => setTimeout(r, 400));
+                  const fh = document.querySelector('[data-fpanel=how]'), fm = document.querySelector('[data-fpanel=mach]');
+                  if (!fh || fh.querySelector('.prose') && how.querySelector('.prose') && fh.querySelector('.prose').textContent !== how.querySelector('.prose').textContent) bad.push('fix page and ticket How to fix differ');
+                  if (!fm || !/TRACKING/i.test(fm.querySelector('thead').innerText)) bad.push('fix page has no Tracking column');
+                  if (fm && todo.length && ![...fm.querySelectorAll('tbody td')].some(td => td.textContent.includes(Lq.id))) bad.push('fix page Tracking does not name the ticket');
+                  UI.fixTabGo('act'); if (!/Tickets for this fix/.test(document.querySelector('[data-fpanel=act]').textContent) || !document.querySelector('[data-fpanel=act]').textContent.includes(Lq.id)) bad.push('fix Activity lacks the ticket');
+                  UI.fixTabGo('mach'); await UI.openTask(Lq.id); await new Promise(r => setTimeout(r, 300));
                   if (!/PRIORITY/i.test(hd) || !/AUTOMOX/i.test(hd)) bad.push('no Priority/Automox columns');
                 } else if (!how || !/QID/.test(how.textContent)) bad.push('task How to fix: no catalogue text');
-                UI.taskTabGo('talk'); if (document.querySelector('[data-tpanel=talk]').hidden || !document.querySelector('[data-tpanel=mach]').hidden) bad.push('tab switch');
-                UI.taskTabGo('mach');
+                if (U) { UI.fixTabGo('act'); if (P('act').hidden || !P('mach').hidden || !document.getElementById('tk-comment') === UI.canEdit) bad.push('tab switch'); UI.fixTabGo('mach'); }
+                else { UI.taskTabGo('talk'); if (document.querySelector('[data-tpanel=talk]').hidden || !document.querySelector('[data-tpanel=mach]').hidden) bad.push('tab switch'); UI.taskTabGo('mach'); }
               } finally { window.fetch = f0; }
             } }
           UI.mfClear('task'); try { localStorage.removeItem('cyberview.new.mfilter'); UI.mach.f = null; } catch (e) { }
           UI.go('work'); await new Promise(r => setTimeout(r, 300));
+          // v4.65 the Work list's Tracking column and views (All open / Not tracked / Mine / Overdue)
+          { UI.team = 'ALL'; UI.wView('all'); await new Promise(r => setTimeout(r, 300)); await UI.render();
+            const hd = [...document.querySelectorAll('#page thead')].map(x => x.innerText).join(' ');
+            if (!/TRACKING/i.test(hd)) bad.push('Work list has no Tracking column');
+            if ([...document.querySelectorAll('#page .seg button')].map(b => b.textContent.trim()).join('|') !== 'All open|○ Not tracked|● Mine|✖ Overdue') bad.push('Work list views');
+            const openT = L.filter(t => !['Verified', 'Cancelled', 'Risk accepted'].includes(t.status) && UI.taskQids(t).length);
+            const trackedCells = [...document.querySelectorAll('#page tbody tr.click')].filter(r => /TASK-\d+/.test(r.textContent)).length;
+            if (openT.length && !trackedCells) bad.push('no Work list row names a ticket');
+            UI.wView('untracked'); await new Promise(r => setTimeout(r, 300)); await UI.render();
+            if ([...document.querySelectorAll('#page tbody tr.click')].some(r => /● Fully tracked/.test(r.textContent) || (/TASK-\d+/.test(r.textContent) && !/in no ticket/.test(r.textContent)))) bad.push('Not tracked view shows a fully tracked fix');
+            UI.wView('mine'); await new Promise(r => setTimeout(r, 300)); await UI.render();
+            const mine = [...document.querySelectorAll('#page tbody tr.click')];
+            if (mine.some(r => !/● you/.test(r.textContent))) bad.push('Mine shows a fix without a ticket of mine');
+            if (mine.length && !mine.every(r => /UI\.openTask/.test(r.getAttribute('onclick')))) bad.push('Mine rows do not open my ticket');
+            UI.wView('all'); await UI.render(); }
           out.tasks = bad.length ? bad.join('; ') : `ok (${L.length} tasks, ${O.length} open, tiles ${Object.values(want).join('/')})`;
         }
         // the panels and the CSV, from the server
@@ -387,7 +412,7 @@
             // v4.52: a full page (not a pop-out): the answer on top, three tabs, What to do on the first; CSV = every machine
             const fp = document.querySelector('#page .fullpage'), tabsN = document.querySelectorAll('#page [data-ftab]').length, ans = document.querySelector('#page .answer .big');
             const fixBad = [];
-            if (!fp) fixBad.push('not a full page'); if (tabsN !== 3) fixBad.push(tabsN + ' tabs'); if (!ans || !ans.textContent.trim()) fixBad.push('no answer');
+            if (!fp) fixBad.push('not a full page'); if (tabsN !== 4) fixBad.push(tabsN + ' tabs'); if (!ans || !ans.textContent.trim()) fixBad.push('no answer');
             if (!location.hash.startsWith('#fix/')) fixBad.push('hash ' + location.hash);
             if (!document.getElementById('drawer').classList.contains('hidden')) fixBad.push('pop-out open');
             { const got = []; const dl = UI.download; UI.download = (name, text) => got.push(text); try { UI.fixCsv(); } finally { UI.download = dl; }

@@ -490,7 +490,41 @@ def groups(items, qmap, plan, now, fam=True):
 # ---------------------------------------------------------------- v4.56 the Work list's ▾ column filters
 # Each column's values for a row, in words (the page's UI.wVals is the same): a row passes a column's filter when any of
 # its values is ticked. Automox can have several (some machines will patch, some by hand).
-WCOLS = ("p", "exploited", "automox", "due")
+WCOLS = ("p", "exploited", "automox", "due", "track")
+TRACK_WORDS = ("○ Not tracked", "◐ Partly tracked", "● Fully tracked")
+TASK_OFF = ("excluded", "moved")                 # a ticket's machine in these states is not being tracked by it
+
+
+def task_index(tasks):
+    """Open tickets by QID: {qid: [task]} (closed ones - Verified, Cancelled, Risk accepted - track nothing)."""
+    by = {}
+    for t in tasks:
+        if t.get("status") in ("Verified", "Cancelled", "Risk accepted"):
+            continue
+        src = t.get("source") if isinstance(t.get("source"), dict) else {}
+        qs = {str(q) for q in src.get("qids") or []} or ({str(src["key"])} if src.get("kind") == "qid" and src.get("key") else set())
+        for q in qs:
+            by.setdefault(q, []).append(t)
+    return by
+
+
+def track_of(g, tix):
+    """v4.65 who is fixing a Work list row: the open tickets with any of its QIDs and any of its machines (each with how
+    many of the row's machines it has and how many it has done), and how many of the row's machines no ticket has."""
+    seen, out, tracked = set(), [], set()
+    for q in g.get("qids") or [g.get("qid")]:
+        for t in tix.get(str(q), []):
+            if t.get("id") in seen:
+                continue
+            seen.add(t.get("id"))
+            mine = [a for a in t.get("assets") or [] if isinstance(a, dict) and a.get("name") in g["machines"] and a.get("state") not in TASK_OFF]
+            if not mine:
+                continue
+            tracked |= {a["name"] for a in mine}
+            out.append({"id": t.get("id"), "assignee": t.get("assignee") or "", "status": t.get("status") or "", "due": t.get("due") or "",
+                        "n": len(mine), "done": sum(1 for a in mine if a.get("state") in ("fixed", "verified"))})
+    out.sort(key=lambda x: (-x["n"], x["id"]))
+    return {"tasks": out, "untracked": len(g["machines"] - tracked)}
 AX_WORDS = {"will": "⟳ Automox will patch", "blocked": "⚠ Automox blocked", "manual": "By hand", "done": "✓ Installed"}
 
 
@@ -499,7 +533,8 @@ def col_vals(g, now, plan):
     due = "✖ Overdue" if g.get("overdue") else "No due date" if not d else "Within 7 days" if (d - now) / 86400000 <= 7 else "8–30 days" if (d - now) / 86400000 <= 30 else "Later"
     ax = [AX_WORDS[b] for b in ("will", "blocked", "manual", "done") if (g.get("ax") or {}).get(b)] if plan else []
     return {"p": ["P%d" % g["p"]], "exploited": ["⚑ Known exploited (CISA KEV)" if g.get("kev") else "⚑ Exploited (threat intel)" if g.get("exploited") else "Not known exploited"],
-            "automox": ax or ["– No Automox plan"], "due": [due]}
+            "automox": ax or ["– No Automox plan"], "due": [due],
+            "track": [TRACK_WORDS[0] if not (g.get("trk") or {}).get("tasks") else TRACK_WORDS[1] if g["trk"]["untracked"] else TRACK_WORDS[2]]}
 
 
 def col_filter(rows, f, now, plan):

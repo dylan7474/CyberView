@@ -37,7 +37,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.64.0"
+VERSION = "4.65.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -878,7 +878,7 @@ def _q_filter(rows, p, kev_only, overdue_only, q):
 
 
 @app.get("/api/q/work")
-def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev: int = 0, overdue: int = 0, q: str = "", shown: int = 40, at: str = "", ungrouped: int = 0, f: str = ""):
+def q_work(request: Request, team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev: int = 0, overdue: int = 0, q: str = "", shown: int = 40, at: str = "", ungrouped: int = 0, f: str = "", mine: int = 0):
     """The Work list (and Home, the model page's pyramid): one row per fix for a team under a model, worst first.
     v4.56 f = the ▾ column filters as JSON {"p": ["P1"], "exploited": [...], "automox": [...], "due": [...]}; the answer
     carries each column's value counts (facets) for the ▾ lists."""
@@ -893,7 +893,13 @@ def q_work(team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev
     R = _q_result(D, A, base, team, now, M)
     trip = R["trip"]
     G = _q_groups(D, R, now, fam)
+    tix = work.task_index(_tasks_all())             # v4.65 who is fixing each row
+    for g in G:
+        g["trk"] = work.track_of(g, tix)
     rows = _q_filter(G, p, kev, overdue, q)
+    if mine:                                        # v4.65 Mine: rows with a ticket of mine on them
+        me = current_user(request)
+        rows = [g for g in rows if any(t["assignee"] == me for t in g["trk"]["tasks"])]
     rows, facets = work.col_filter(rows, fj, now, A is not None)
     who = None
     if A:
@@ -2242,6 +2248,13 @@ def _tev_start(t, why, user):
         _tev_running.add(t["id"])
     threading.Thread(target=_tev_run, args=(t, why, user), daemon=True, name="tev-" + t["id"]).start()
     return True
+
+
+def _tasks_all():
+    """Every ticket (v4.65 the Work list's Tracking column)."""
+    with conn_ctx() as c, c.cursor() as cur:
+        cur.execute("SELECT doc FROM records WHERE collection=%s", (TASKS,))
+        return [json.loads(d) for (d,) in cur.fetchall()]
 
 
 def _task_doc(task_id):

@@ -378,7 +378,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.68.0"></script>
+<script src="app.js?v=4.68.1"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -2301,9 +2301,9 @@ const UI = {
             return o.length ? o.slice(0, 2).map(({ t, a }) => `<div class="small nowrap"><button class="linkbtn" onclick="event.stopPropagation(); UI.openTask(${esc(JSON.stringify(t.id))}, ${esc(JSON.stringify(String(g.key)))})">${esc(t.id)}</button> · ${t.assignee ? (t.assignee === me ? '<strong>● you</strong>' : esc(t.assignee)) : 'unassigned'}</div><div class="tiny muted">${esc(stWord(a))}</div>`).join('') : '<span class="small">○ not in a ticket</span>'; };
         const axTxt = (a) => !a ? '<span class="muted">–</span>' : `<strong>${{ will: '⟳ will install', later: `${ic('b-clock')} later`, blocked: '⚠ blocked', manual: ic('b-hand') + ' by hand', done: '✓ installed' }[a.b] || esc(a.b)}</strong>${a.when ? ' · ' + esc(day(a.when)) : ''}<div class="tiny muted">${esc(a.why || '')}${a.pkgs.length ? ' · ' + esc(a.pkgs.slice(0, 2).join(', ')) : ''}</div>`;
         const shown = list.slice(0, 300), tick = task && can;
-        const bar = task ? this.taskEvBar(task, tev) : `<span class="row">${this.evBar('q', evK)}</span>`;
+        const bar = task ? this.taskEvBar(task, tev) : '';
         return `<div class="card"><div class="pad row between"><div><h2 style="margin:0">${ic('d-cpu')} Machines</h2>${bar}</div>${mvBar}
-                <span class="row">${tick ? `<span class="small">Ticked: <button class="linkbtn" onclick="UI.tkSet('fixed')">mark fixed</button> · <button class="linkbtn" onclick="UI.tkSet('open')">mark open</button></span>` : ''}<button class="btn sm" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn sm" onclick="${task ? 'UI.taskMachCsv()' : 'UI.fixCsv()'}">${ic('b-download-simple')} CSV</button></span></div>
+                <span class="row">${tick ? `<span class="small">Ticked: <button class="linkbtn" onclick="UI.tkSet('fixed')">mark fixed</button> · <button class="linkbtn" onclick="UI.tkSet('open')">mark open</button></span>` : ''}${task ? '' : this.evBar('q', evK)}<button class="btn sm" onclick="UI.machineList()">${ic('b-download-simple')} Machine list</button><button class="btn sm" onclick="${task ? 'UI.taskMachCsv()' : 'UI.fixCsv()'}">${ic('b-download-simple')} CSV</button></span></div>
             ${list.length > 300 ? `<p class="pad tiny muted" style="margin:0">The first 300 of ${fmtNum(list.length)}, most urgent first: Machine list and CSV have them all.</p>` : ''}
             <div class="pad" style="padding-top:0;padding-bottom:6px">${this.mfFind(task ? 'tkm' : 'fixm', 'machine')}</div>${MF.chips}<div class="scroll"><table class="tbl"><thead><tr>${tick ? `<th style="width:1%"><input type="checkbox" aria-label="Tick every machine" onchange="document.querySelectorAll('.tk-pick').forEach(c => c.checked = this.checked)"></th>` : ''}${MF.th('machine')}${MF.th('p')}${MF.th('automox')}${MF.th('found', 'hide-sm')}${rhCol ? '<th>Red Hat advisory</th>' : ''}${evOn ? '<th>Qualys evidence</th>' : ''}${MF.th('state')}${task ? MF.th('changed', '', 'Changed') : ''}</tr></thead><tbody>
             ${shown.map(n => { const R = fr.get(n), r = reg(n), nn = R ? AssetNotes.forFinding(n, R.x.d.qid).length : 0, T0 = ta.get(n);
@@ -2422,7 +2422,7 @@ const UI = {
         if (!ev) return '';
         const E = ev.evidence, when = (ms) => new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         const mine = t.assignee && t.assignee === RemediationService.me();
-        const btn = (this.canEdit || mine) && ev.configured ? ` <button class="linkbtn small" onclick="UI.taskEvRefresh(this)" title="Ask Qualys again for the machines still to fix">${ic('b-arrows-clockwise')} Refresh</button>` : '';
+        const btn = (this.canEdit || mine) && ev.configured ? ` <button class="btn sm" onclick="UI.taskEvRefresh(this)" title="Ask Qualys again for the machines still to fix">${ic('b-arrows-clockwise')} Refresh Qualys evidence</button>` : '';
         let txt;
         if (ev.running) txt = '<span class="small" role="status">⟳ Taking the Qualys evidence…</span>';
         else if (!E) txt = `<span class="tiny muted">${ev.configured ? 'No Qualys evidence yet: it is taken when the task is assigned.' : 'Qualys evidence: the Qualys connection is not set up here.'}</span>`;
@@ -3204,7 +3204,7 @@ const UI = {
         this.ev[key] = { ...(e || {}), quiet: !e }; this.evLoad(kind, arg, 0, true); },
     evBar(kind, arg) {
         const e = this.ev[kind + ':' + arg], k = esc(JSON.stringify(arg));
-        if (!e || e.quiet || (e.stored && !Object.keys(e.by || {}).length)) return `<button class="btn sm" onclick="UI.evLoad('${kind}', ${k}, 0)" title="Ask Qualys what it found for each open finding: installed version, file path, registry value. Read-only.">${ic('b-magnifying-glass')} Qualys evidence</button>`;
+        if (!e || e.quiet || (e.stored && !Object.keys(e.by || {}).length)) return `<button class="btn primary" onclick="UI.evLoad('${kind}', ${k}, 0)" title="Ask Qualys what it found for each open finding: installed version, file path, registry value. Read-only.">${ic('b-magnifying-glass')} Show Qualys evidence</button>`;
         if (e.loading) return `<span class="small" role="status">⟳ Asking Qualys…${kind === 'q' ? ' (up to a minute for a fix on many machines)' : ''}</span>`;
         if (e.error) return `<span class="small" role="alert"><span class="st bad">✖ ${esc(e.error)}</span> <button class="linkbtn small" onclick="UI.evLoad('${kind}', ${k}, 0)">Try again</button></span>`;
         if (e.stored) return `<span class="tiny muted" title="Kept from an earlier look-up (by anyone); each finding shows when it was taken">✓ Qualys evidence kept, newest ${esc(new Date(e.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span><button class="linkbtn small" onclick="UI.evLoad('${kind}', ${k}, 1)">${ic('b-arrows-clockwise')} Ask Qualys now</button>`;

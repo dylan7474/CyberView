@@ -57,6 +57,11 @@
   .eyebrow { font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--acc); }
   .big { font-size:19px; font-weight:800; margin:2px 0 6px; }
   .proto { background:var(--warnbg); border:1px solid #f0d28a; border-radius:10px; padding:10px 14px; }
+  .g4 { grid-template-columns:repeat(4,1fr); } .g2 { grid-template-columns:repeat(2,1fr); }
+  .pcard { text-align:left; cursor:pointer; font:inherit; color:inherit; } .pcard.on { border:2px solid var(--acc); background:var(--accbg); }
+  .pcard .big { font-size:26px; font-weight:800; }
+  .segbar { display:flex; height:34px; border-radius:8px; overflow:hidden; margin:10px 0 8px; } .segbar div { display:flex; align-items:center; justify-content:center; font-weight:700; font-size:13px; min-width:28px; }
+  .st.ok { color:var(--ok); font-weight:700; } .st.warn { color:var(--warn); font-weight:700; } .st.bad { color:var(--bad); font-weight:700; }
 </style>
 </head>
 <body>
@@ -228,6 +233,35 @@ function th(c, F, onCol) {
   const on = !!F[c.k], s = P.sort && P.sort.k === c.k ? (P.sort.dir > 0 ? ' ↑' : ' ↓') : '';
   return `<th>${c.label}${s} <button class="fbtn ${on ? 'on' : ''}" onclick="event.stopPropagation(); openPop('${onCol}', '${c.k}', this)" aria-label="Filter ${c.label}">▾${on ? ' on' : ''}</button></th>`;
 }
+// ---------- the report half (kept from the real Work list): status strip, P1-P4 cards, trend, who fixes it
+// Cards and bar follow every filter except their own; clicking a P card only sets the Priority filter.
+function reportHTML(all) {
+  const base = applyF(all, P.F, P.q, 'p'), pf = P.F.p && P.F.p.kind === 'set' ? P.F.p.vals : null;
+  const myOver = all.filter(r => r.tix.some(t => t.assignee === P.me && !t.closed) && r.v.due[0] !== null && r.v.due[0] < 0).length;
+  const strip = `<p class="small t2 mb"><span class="st ok">✓ Data fresh</span> · <span class="st warn">⚠ 3 machines to put right</span> <span class="tiny muted">(2 waiting for review, 1 without a team)</span>${myOver ? ` · <span class="st bad">✖ ${myOver} of my tickets overdue</span> <button class="linkbtn small" onclick="P.F={assignee:{kind:'set',vals:[P.me]},due:{kind:'num',min:'',max:-1}}; P.save(); draw()">Show them</button>` : ''}</p>`;
+  const cards = ['P1', 'P2', 'P3', 'P4'].map(p => { const rs = base.filter(r => r.f.p === p), on = pf && pf.includes(p), m = new Set(rs.flatMap(r => r.f.closedOnly ? [] : r.f.machines)).size, od = rs.filter(r => r.v.due[0] !== null && r.v.due[0] < 0).length;
+    return `<button class="card pad pcard${on ? ' on' : ''}" aria-pressed="${!!on}" onclick="setF('p', ${on && pf.length === 1 ? 'null' : `{kind:'set',vals:['${p}']}`})" title="${on && pf.length === 1 ? 'Showing only ' + p + ': click to show all' : 'Show only ' + p}">
+      <div class="row between">${pBadge(p)}<span class="big mono">${rs.length}</span></div><div class="small t2">fixes · ${m} machines</div><div class="tiny ${od ? '' : 'muted'}">${od ? '✖ ' + od + ' overdue' : 'none overdue'}${on ? ' · <strong>filter on</strong>' : ''}</div></button>`; }).join('');
+  // made-up 30 days of history
+  const H = Array.from({ length: 30 }, (_, i) => ({ t: NOW - (29 - i) * day, open: Math.round(140 - i * 1.6 + 9 * Math.sin(i / 3)), over: Math.round(38 - i * 0.5 + 5 * Math.sin(i / 4 + 1)) }));
+  const W = 640, Hh = 190, L = 40, R = 110, T = 10, B = 24, max = 160, x = i => L + (W - L - R) * i / 29, y = v => T + (Hh - T - B) * (1 - v / max);
+  const dd = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), line = (k, dash) => `<polyline points="${H.map((p, i) => x(i).toFixed(1) + ',' + y(p[k]).toFixed(1)).join(' ')}" fill="none" stroke="${dash ? '#b45309' : '#2563eb'}" stroke-width="2" ${dash ? 'stroke-dasharray="5 4"' : ''}/>`;
+  const last = H[29], trend = `<div class="card pad"><div class="row between"><h2>P1–P2 over time</h2><span class="tiny muted">${last.open <= H[0].open ? '▼ ' + (H[0].open - last.open) + ' fewer' : '▲ ' + (last.open - H[0].open) + ' more'} open than 30 days ago</span></div>
+    <svg viewBox="0 0 ${W} ${Hh}" style="width:100%;height:auto" role="img" aria-label="Open P1–P2 ${last.open}, overdue ${last.over}">
+    ${[0, 0.5, 1].map(f => `<line x1="${L}" x2="${W - R}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="#e3e6eb"/><text x="${L - 6}" y="${y(max * f) + 4}" text-anchor="end" font-size="11" fill="#7a828f">${max * f}</text>`).join('')}
+    <text x="${L}" y="${Hh - 6}" font-size="11" fill="#7a828f">${dd(H[0].t)}</text><text x="${W - R}" y="${Hh - 6}" font-size="11" fill="#7a828f" text-anchor="end">${dd(last.t)}</text>
+    ${line('open')}${line('over', 1)}
+    <text x="${W - R + 8}" y="${y(last.open) + 4}" font-size="12">— Open ${last.open}</text><text x="${W - R + 8}" y="${y(last.over) + 4}" font-size="12">- - Overdue ${last.over}</text></svg>
+    <p class="tiny muted" style="margin:4px 0 0">Made-up history. The real one comes from the daily snapshots, as now.</p></div>`;
+  const c = { will: 0, blocked: 0, hand: 0 };
+  applyF(all, P.F, P.q).filter(r => r.f.kind === 'Fix' && !r.f.closedOnly).forEach(r => Object.values(r.f.ax).forEach(a => { if (/will/.test(a)) c.will++; else if (/blocked/.test(a)) c.blocked++; else c.hand++; }));
+  const tot = c.will + c.blocked + c.hand, parts = [['will', '⟳ Automox will patch', '#146c2e', '#fff'], ['blocked', '⚠ Blocked', '#f2b705', '#111'], ['hand', '✎ Someone must fix it', '#b42318', '#fff']];
+  const who = `<div class="card pad"><div class="row between"><h2>Who fixes it</h2><span class="tiny muted">${tot} findings in this list</span></div>
+    ${tot ? `<div class="segbar">${parts.filter(([k]) => c[k]).map(([k, l, bg, ink]) => `<div style="flex:${c[k]} 1 0;background:${bg};color:${ink}" title="${l}: ${c[k]}">${Math.round(c[k] * 100 / tot)}%</div>`).join('')}</div>
+    <div class="row small">${parts.map(([k, l, bg]) => `<span><span style="display:inline-block;width:11px;height:11px;border-radius:3px;background:${bg}"></span> ${l} <strong class="mono">${c[k]}</strong></span>`).join(' &nbsp; ')}</div>` : '<p class="muted">Nothing in this list for Automox.</p>'}
+    <p class="tiny muted" style="margin:8px 0 0">Follows the filters below: tick a column ▾ or a P card and the bar changes.</p></div>`;
+  return strip + `<div class="grid g4 mb">${cards}</div><div class="grid g2 mb">${trend}${who}</div>`;
+}
 function listHTML() {
   const all = rows(), list = sortRows(applyF(all, P.F, P.q), P.sort);
   const hiddenClosed = all.filter(r => r.f.closedOnly).length;
@@ -237,6 +271,7 @@ function listHTML() {
     <div class="row between mb"><div><h1>Work list</h1><div class="t2 small">Every open fix, worst first, with who is fixing it.</div></div>
       <div class="row"><input class="in" type="search" placeholder="Machine name…" value="${esc(P.q)}" oninput="P.q=this.value; P.save(); clearTimeout(window._t); window._t=setTimeout(draw, 200)" aria-label="Search machine name" style="width:220px">
       <button class="btn" onclick="csv()">⤓ CSV (${list.length} rows, all columns)</button></div></div>
+    ${reportHTML(all)}
     <div class="row mb"><span class="small t2">Shortcuts (they only set filters):</span><div class="shortcuts">${sc}</div></div>
     ${chips || P.q ? `<div class="row mb"><span class="small t2">Filters:</span> ${chips} ${P.q ? `<button class="fchip" onclick="P.q=''; P.save(); draw()">Machine contains "${esc(P.q)}" ✕</button>` : ''} <button class="linkbtn small" onclick="P.F={}; P.q=''; P.save(); draw()">Clear all</button></div>` : ''}
     <div class="card"><div class="scroll"><table><thead><tr>${COLS.map(c => th(c, P.F, 'wl')).join('')}<th></th></tr></thead><tbody>

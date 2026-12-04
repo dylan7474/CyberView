@@ -37,7 +37,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.65.0"
+VERSION = "4.65.1"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -427,11 +427,7 @@ def new_redirect(request: Request):
 @app.get("/prototype")
 @app.get("/prototype/")
 def prototype(request: Request):
-    """Administrators only: the clickable prototype of the one-page Work list (made-up data, nothing saved)."""
-    u = getattr(request.state, "user", None) or {}
-    if u.get("role") != "admin" and not u.get("open"):
-        return Response("<!DOCTYPE html><meta charset=utf-8><title>CyberView</title><p style='font:16px system-ui;margin:40px'>Administrators only. <a href='/'>Back to CyberView</a></p>",
-                        status_code=403, media_type="text/html; charset=utf-8")
+    """v4.65.1: every signed-in user (was administrators only): the clickable prototype of the one-page Work list (made-up data, nothing saved)."""
     return FileResponse(STATIC_DIR / "prototype" / "worklist.html", headers={"Cache-Control": "no-cache"})
 
 

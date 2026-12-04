@@ -378,7 +378,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.65.0"></script>
+<script src="app.js?v=4.65.1"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -811,7 +811,7 @@ const UI = {
         const t = [['data', 'Data', 'Is it fresh?', 'd-cloud-arrow-down'], ['machines', 'Machines', 'Is it right?', 'd-funnel'], ['model', 'Priority model', 'What matters?', 'd-sliders-horizontal'], ['eoldates', 'End-of-life dates', 'Our own', 'd-calendar-x'], ['qxrec', 'Qualys records', 'Duplicates?', 'd-target']];
         return `<div class="row mb" role="tablist" aria-label="Setup">${t.map(([v, l, q, icn]) => `<button class="btn ${this.view === v ? 'primary' : ''}" role="tab" aria-selected="${this.view === v}" onclick="UI.go('${v}')">${ic(icn)} ${l} <span class="tiny" style="opacity:.75">${q}</span></button>`).join('')}
             <a class="btn" href="${CLASSIC}#org" title="Teams, name matching, status rules, Automox, users: the classic site's Organisation setup">Organisation setup (classic) ${ic('b-arrow-square-out')}</a>
-            ${this.isAdmin ? `<a class="btn" href="prototype/" title="Administrators only: a clickable prototype of the one-page Work list, with made-up data">⚗ Prototype: one Work list</a>` : ''}</div>`;
+            <a class="btn" href="prototype/" title="A clickable prototype of the one-page Work list, with made-up data">⚗ Prototype: one Work list</a></div>`;
     },
     // v4.50: what Home used to say, on the Work list: only what needs someone's attention (data, machines), in words
     async strip() {
@@ -2531,7 +2531,7 @@ const UI = {
         }).join('');
         return this.head(4, 'Work list', 'What to fix, in order', `One row per fix, worst first, for ${esc(this.team === 'ALL' ? 'all teams' : this.team)}. Ranked by <strong>${esc(P.name)}</strong>${this.isAdmin ? ` (<button class="linkbtn" onclick="UI.go('model')">change in Setup</button>)` : ''}. Open a row for <strong>how to fix it</strong>: the vendor's fix, what Automox will do on each machine, public fix data and an AI plan.`,
                 `${this.findBox()}<button class="btn" onclick="UI.csv()">${ic('b-download-simple')} CSV</button><button class="btn" onclick="window.print()">${ic('b-printer')} Print</button>`)
-            + await this.strip() + savedNote + (D.lean ? this.updNote(this._ww) : '')
+            + `<p class="small mb"><a href="prototype/" title="Made-up data, nothing is saved">⚗ Try the prototype of the new one-page Work list</a> <span class="muted">(made-up data: tell us what you think)</span></p>` + await this.strip() + savedNote + (D.lean ? this.updNote(this._ww) : '')
             + `<div class="grid g4 mb">${[1, 2, 3, 4].map(p => { const on = pOnly && pOnly.includes('P' + p); return `<button class="card pad pcard${on ? ' on' : ''}" aria-pressed="${!!on}" onclick="UI.wCard(${p})" title="${on && pOnly.length === 1 ? 'Showing only P' + p + ': click to show all' : 'Show only P' + p}"><div class="row between">${this.pBadge(p, P.words[p])}<span class="mono" style="font-size:20px;font-weight:800">${fmtNum(cnt(p))}</span></div><div class="tiny muted" style="margin-top:4px">fixes · ${esc(PriorityModel.LEVEL[p])}${on ? ' · <strong>✓ shown</strong>' : ''}</div></button>`; }).join('')}</div>
             <div class="grid g2 mb">${this.trendCard()}${this.automoxCard(who)}</div>
             <div class="seg mb" role="group" aria-label="Which fixes">${[['all', 'All open'], ['untracked', '○ Not tracked'], ['mine', '● Mine'], ['overdue', '✖ Overdue']].map(([k, l]) => `<button aria-pressed="${this.wViewNow() === k}" onclick="UI.wView('${k}')">${l}</button>`).join('')}</div>

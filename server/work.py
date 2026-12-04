@@ -490,20 +490,25 @@ def groups(items, qmap, plan, now, fam=True):
 # ---------------------------------------------------------------- v4.56 the Work list's ▾ column filters
 # Each column's values for a row, in words (the page's UI.wVals is the same): a row passes a column's filter when any of
 # its values is ticked. Automox can have several (some machines will patch, some by hand).
-WCOLS = ("p", "exploited", "automox", "due", "track")
+WCOLS = ("p", "kind", "exploited", "team", "automox", "due", "track", "ticket", "assignee", "tstatus")
 TRACK_WORDS = ("○ Not tracked", "◐ Partly tracked", "● Fully tracked")
 TASK_OFF = ("excluded", "moved")                 # a ticket's machine in these states is not being tracked by it
+CLOSED = ("Verified", "Cancelled", "Risk accepted")
+NO_TICKET = "– No ticket"
+
+
+def task_qids(t):
+    src = t.get("source") if isinstance(t.get("source"), dict) else {}
+    return [str(q) for q in src.get("qids") or []] or ([str(src["key"])] if src.get("kind") == "qid" and src.get("key") else [])
 
 
 def task_index(tasks):
     """Open tickets by QID: {qid: [task]} (closed ones - Verified, Cancelled, Risk accepted - track nothing)."""
     by = {}
     for t in tasks:
-        if t.get("status") in ("Verified", "Cancelled", "Risk accepted"):
+        if t.get("status") in CLOSED:
             continue
-        src = t.get("source") if isinstance(t.get("source"), dict) else {}
-        qs = {str(q) for q in src.get("qids") or []} or ({str(src["key"])} if src.get("kind") == "qid" and src.get("key") else set())
-        for q in qs:
+        for q in set(task_qids(t)):
             by.setdefault(q, []).append(t)
     return by
 
@@ -525,6 +530,62 @@ def track_of(g, tix):
                         "n": len(mine), "done": sum(1 for a in mine if a.get("state") in ("fixed", "verified"))})
     out.sort(key=lambda x: (-x["n"], x["id"]))
     return {"tasks": out, "untracked": len(g["machines"] - tracked)}
+
+
+def row_teams(g, owner):
+    """v4.66 the teams of a row's machines (kept on the row: the groups are rebuilt when the data changes)."""
+    if "teams" not in g:
+        g["teams"] = sorted({owner.get(n) or "Unknown" for n in g["machines"]})
+    return g["teams"]
+
+
+def _due_ms(s):
+    try:
+        y, m, d = (int(x) for x in str(s)[:10].split("-"))
+        import calendar
+        return calendar.timegm((y, m, d, 0, 0, 0)) * 1000
+    except (ValueError, TypeError):
+        return 0
+
+
+def ticket_p(t):
+    """A ticket's priority as P1-P4 when it has one (P5 = the ticket has no P rank, e.g. an end-of-life one)."""
+    r = t.get("priorityRank")
+    if t.get("type") == "vuln" and isinstance(r, (int, float)) and 1 <= r <= 4:
+        return int(r)
+    m = re.match(r"^P([1-4])$", str(t.get("priority") or ""))
+    return int(m.group(1)) if m else 5
+
+
+def ticket_rows(tasks, used, team, owner, now):
+    """v4.66 the one-page Work list: every ticket that is on no fix row becomes a row of its own (an end-of-life upgrade,
+    a fix whose findings are gone, a machine ticket), and every closed ticket (shown only when the Ticket status filter
+    asks for a closed status). `used` = ids of the open tickets already on a fix row."""
+    out = []
+    for t in tasks:
+        if not isinstance(t, dict) or t.get("id") in used:
+            continue
+        live = [a for a in t.get("assets") or [] if isinstance(a, dict) and a.get("name") and a.get("state") not in TASK_OFF]
+        names = {a["name"] for a in live}
+        teams = sorted({owner.get(n) or "Unknown" for n in names} | ({t["team"]} if t.get("team") else set())) or ["Unknown"]
+        if team != "ALL" and team not in teams:
+            continue
+        closed = t.get("status") in CLOSED
+        due = _due_ms(t.get("due"))
+        q = task_qids(t)
+        src = t.get("source") if isinstance(t.get("source"), dict) else {}
+        kind = "End of life" if t.get("type") == "eol" else "Fix" if q else "Machine ticket"
+        out.append({"key": "t:" + str(t.get("id")), "ticketRow": True, "closedOnly": closed, "kind": kind, "title": t.get("title") or str(t.get("id")),
+                    "label": src.get("label") or "", "qid": q[0] if q else "", "qids": q, "cve": "", "cves": 0, "kev": False, "exploited": False,
+                    "epss": 0, "patchable": True, "p": ticket_p(t), "word": t.get("priority") or "", "why": [], "score": 0, "due": due,
+                    "overdue": 1 if due and due < now and not closed and t.get("status") != "Fixed, awaiting scan" else 0,
+                    "machines": names, "findings": 0, "ax": {"will": 0, "blocked": 0, "manual": 0, "done": 0}, "teams": teams,
+                    "trk": {"tasks": [{"id": t.get("id"), "assignee": t.get("assignee") or "", "status": t.get("status") or "Open", "due": t.get("due") or "",
+                                       "n": len(live), "done": sum(1 for a in live if a.get("state") in ("fixed", "verified")), "closed": closed}],
+                            "untracked": 0}})
+    return out
+
+
 AX_WORDS = {"will": "⟳ Automox will patch", "blocked": "⚠ Automox blocked", "manual": "By hand", "done": "✓ Installed"}
 
 
@@ -532,26 +593,32 @@ def col_vals(g, now, plan):
     d = g.get("due") or 0
     due = "✖ Overdue" if g.get("overdue") else "No due date" if not d else "Within 7 days" if (d - now) / 86400000 <= 7 else "8–30 days" if (d - now) / 86400000 <= 30 else "Later"
     ax = [AX_WORDS[b] for b in ("will", "blocked", "manual", "done") if (g.get("ax") or {}).get(b)] if plan else []
-    return {"p": ["P%d" % g["p"]], "exploited": ["⚑ Known exploited (CISA KEV)" if g.get("kev") else "⚑ Exploited (threat intel)" if g.get("exploited") else "Not known exploited"],
-            "automox": ax or ["– No Automox plan"], "due": [due],
-            "track": [TRACK_WORDS[0] if not (g.get("trk") or {}).get("tasks") else TRACK_WORDS[1] if g["trk"]["untracked"] else TRACK_WORDS[2]]}
+    T = (g.get("trk") or {}).get("tasks") or []
+    return {"p": ["P%d" % g["p"]], "kind": [g.get("kind") or "Fix"],
+            "exploited": ["⚑ Known exploited (CISA KEV)" if g.get("kev") else "⚑ Exploited (threat intel)" if g.get("exploited") else "Not known exploited"],
+            "team": list(g.get("teams") or ["Unknown"]), "automox": ax or ["– No Automox plan"], "due": [due],
+            "track": [TRACK_WORDS[0] if not T else TRACK_WORDS[1] if g["trk"]["untracked"] else TRACK_WORDS[2]],
+            "ticket": [str(t["id"]) for t in T] or [NO_TICKET], "assignee": [t["assignee"] or "– Unassigned" for t in T] or [NO_TICKET],
+            "tstatus": [t["status"] or "Open" for t in T] or [NO_TICKET]}
 
 
 def col_filter(rows, f, now, plan):
     """rows that pass every column filter in f ({col: [values]}), and per column the value counts with the OTHER filters
-    applied (what the ▾ list shows)."""
+    applied (what the ▾ list shows). v4.66: a closed ticket's row passes only when the Ticket status filter ticks a closed
+    status (its own ▾ list always counts them, so they can be ticked)."""
     f = {k: set(v) for k, v in (f or {}).items() if k in WCOLS and isinstance(v, list) and v}
+    want_closed = bool(f.get("tstatus", set()) & set(CLOSED))
     V = [(g, col_vals(g, now, plan)) for g in rows]
-    ok = lambda vs, skip: all(k == skip or vs[k] and set(vs[k]) & f[k] for k in f)
+    ok = lambda g, vs, skip: (not g.get("closedOnly") or want_closed or skip == "tstatus") and all(k == skip or vs[k] and set(vs[k]) & f[k] for k in f)
     facets = {}
     for k in WCOLS:
         c = {}
         for g, vs in V:
-            if ok(vs, k):
+            if ok(g, vs, k):
                 for v in vs[k]:
                     c[v] = c.get(v, 0) + 1
         facets[k] = c
-    return [g for g, vs in V if ok(vs, None)], facets
+    return [g for g, vs in V if ok(g, vs, None)], facets
 
 
 def row_out(g):

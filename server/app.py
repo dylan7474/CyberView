@@ -37,7 +37,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.65.1"
+VERSION = "4.66.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)
@@ -802,6 +802,14 @@ def _q_groups(D, R, now, fam):
     return g
 
 
+def _q_owner(D):
+    """machine -> team, kept with the data set (it is rebuilt when the data changes)."""
+    o = D.get("_owner")
+    if o is None:
+        o = D["_owner"] = {r.get("normalizedName"): r.get("owner") or "Unknown" for r in D["register"] if isinstance(r, dict)}
+    return o
+
+
 def _q_teams(D):
     org = D["org"]
     t = org.get("teams") if isinstance(org.get("teams"), list) else ["Infrastructure", "Corporate IT", "Network", "Security"]
@@ -880,12 +888,13 @@ def _q_filter(rows, p, kev_only, overdue_only, q):
     q = (q or "").strip().lower()
     if q:
         rows = [g for g in rows if q in g["title"].lower() or any(q in x for x in g["qids"]) or q in str(g["cve"]).lower()
-                or any(q in str(n).lower() for n in g["machines"]) or any(q in m["title"].lower() for m in g.get("members") or [])]
+                or any(q in str(n).lower() for n in g["machines"]) or any(q in m["title"].lower() for m in g.get("members") or [])
+                or any(q in str(t["id"]).lower() for t in (g.get("trk") or {}).get("tasks") or [])]
     return rows
 
 
 @app.get("/api/q/work")
-def q_work(request: Request, team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev: int = 0, overdue: int = 0, q: str = "", shown: int = 40, at: str = "", ungrouped: int = 0, f: str = "", mine: int = 0):
+def q_work(request: Request, team: str = "ALL", model: str = "", fam: int = 1, p: str = "ALL", kev: int = 0, overdue: int = 0, q: str = "", shown: int = 40, at: str = "", ungrouped: int = 0, f: str = "", mine: int = 0, tix: int = 0):
     """The Work list (and Home, the model page's pyramid): one row per fix for a team under a model, worst first.
     v4.56 f = the ▾ column filters as JSON {"p": ["P1"], "exploited": [...], "automox": [...], "due": [...]}; the answer
     carries each column's value counts (facets) for the ▾ lists."""
@@ -900,10 +909,17 @@ def q_work(request: Request, team: str = "ALL", model: str = "", fam: int = 1, p
     R = _q_result(D, A, base, team, now, M)
     trip = R["trip"]
     G = _q_groups(D, R, now, fam)
-    tix = work.task_index(_tasks_all())             # v4.65 who is fixing each row
+    tasks = _tasks_all()
+    ti = work.task_index(tasks)                     # v4.65 who is fixing each row
+    owner = _q_owner(D)
     for g in G:
-        g["trk"] = work.track_of(g, tix)
-    rows = _q_filter(G, p, kev, overdue, q)
+        g["trk"] = work.track_of(g, ti)
+        work.row_teams(g, owner)                    # v4.66 the Team column
+    rows = G
+    if tix:                                         # v4.66 the one-page Work list: tickets on no fix row, and closed ones, as rows
+        used = {t["id"] for g in G for t in g["trk"]["tasks"]}
+        rows = sorted(G + work.ticket_rows(tasks, used, team, owner, now), key=lambda g: (g["p"], -(1 if g["overdue"] > 0 else 0), -g["score"], -len(g["machines"])))
+    rows = _q_filter(rows, p, kev, overdue, q)
     if mine:                                        # v4.65 Mine: rows with a ticket of mine on them
         me = current_user(request)
         rows = [g for g in rows if any(t["assignee"] == me for t in g["trk"]["tasks"])]
@@ -1539,12 +1555,14 @@ def q_csv(team: str = "ALL", model: str = "", at: str = ""):
     plan = {d["asset"] + "|" + d["qid"]: pl for d, F, e, pl in items if pl} if A else None
     G = work.groups([(d, F, e) for d, F, e, pl in items], D["qmap"], plan, now, fam=True)
     reg = {r.get("normalizedName"): r for r in D["register"] if isinstance(r, dict)}
+    ti = work.task_index(_tasks_all())             # v4.66 each finding's open tickets
+    tick = lambda qid, name: ", ".join(sorted({str(t.get("id")) for t in ti.get(str(qid), []) if any(isinstance(a, dict) and a.get("name") == name and a.get("state") not in work.TASK_OFF for a in t.get("assets") or [])}))
     by = {}
     for d, F, e, pl in items:
         by.setdefault(d["qid"], []).append((d, F, e, pl))
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Priority", "Level", "Fix", "QID", "CVE", "Machine", "Team", "Service", "Tier", "Exposure", "Score", "Why", "Due", "Overdue", "Automox"])
+    w.writerow(["Priority", "Level", "Fix", "QID", "CVE", "Machine", "Team", "Service", "Tier", "Exposure", "Score", "Why", "Due", "Overdue", "Automox", "Tickets"])
     safe = lambda v: ("'" + v) if isinstance(v, str) and v[:1] in ("=", "+", "-", "@") else v
     from datetime import datetime, timezone
     for g in G:
@@ -1553,7 +1571,7 @@ def q_csv(team: str = "ALL", model: str = "", at: str = ""):
                 r = reg.get(d["asset"]) or {}
                 w.writerow([safe(x) for x in ["P%d" % e["p"], e["word"], g["title"], qid, g["cve"], r.get("originalName") or d["asset"], r.get("owner") or "", r.get("service") or "",
                             work.tier_label(F["tier"]), F["exposure"], e["score"], "; ".join(e["why"]),
-                            datetime.fromtimestamp(e["due"] / 1000, timezone.utc).strftime("%Y-%m-%d") if e["due"] else "", "yes" if e["due"] and e["due"] < now else "", pl["b"] if pl else ""]])
+                            datetime.fromtimestamp(e["due"] / 1000, timezone.utc).strftime("%Y-%m-%d") if e["due"] else "", "yes" if e["due"] and e["due"] < now else "", pl["b"] if pl else "", tick(qid, d["asset"])]])
     return Response(buf.getvalue(), media_type="text/csv", headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="cyberview-work-list-{re.sub("[^a-z0-9]+", "-", team.lower())}-{M["preset"]}.csv"'})
 
 

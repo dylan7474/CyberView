@@ -352,7 +352,7 @@ async def server(url, update, user, password):
         print(f"  {'PASS' if rk == 'ok' else 'FAIL'} risk acceptance on the new site: accepting one fix drops exactly its findings on the server, listed in force, no duplicate, revoke brings them back, whole machine sets and resets riskStatus ({rk})")
         ok &= rk == 'ok'
         tk = str(L.get("tasks") or "")
-        print(f"  {'PASS' if tk.startswith('ok') else 'FAIL'} Tasks page = the classic Remediation counts; views, tiles, ▾ filters, CSV and a task page ({tk})")
+        print(f"  {'PASS' if tk.startswith('ok') else 'FAIL'} Tickets on the one Work list (no Tasks page): every open ticket listed, finished ones only via Ticket status, ticket rows open their ticket, #tasks, Tickets CSV, shortcuts and a ticket page ({tk})")
         ok &= tk.startswith('ok')
         wf = str(L.get("workFilters") or "")
         print(f"  {'PASS' if wf.startswith('ok') else 'FAIL'} Work list ▾ filters: server = page, P cards switch on and off, the old filter bar gone ({wf})")

@@ -145,10 +145,17 @@
         }
         UI.team = 'ALL'; UI.stale = true; await UI.load();
         // v4.56 the ▾ column filters: the server's filtered rows and ▾ counts = the page's own rules (UI.wFilter) on the whole list
-        { const all = await UI.qWork({ shown: 2000 }), bad = [], plan = !!all.automox;
-          const combos = [{}, { p: ['P1'] }, { p: ['P1', 'P2'], due: ['✖ Overdue'] }, { exploited: ['⚑ Known exploited (CISA KEV)', '⚑ Exploited (threat intel)'] }, { automox: ['By hand'] }, { due: ['Later', 'No due date'], automox: ['⟳ Automox will patch'] }];
+        // v4.66 one ticket is made Verified for these checks (the fixture has no finished one) and put back after them
+        const tk0 = RemediationService.list().find(t => t.type === 'vuln' && RemediationService.isOpen(t)), tk0st = tk0 && tk0.status;
+        if (tk0) { await RemediationService.update({ ...tk0, status: 'Verified' }); UI._wc = null; }
+        try { const st0 = await UI.qWork({ shown: 0, tix: true }), everySt = Object.keys(st0.facets.tstatus);
+          const all = await UI.qWork({ shown: 5000, tix: true, f: { tstatus: everySt } }), bad = [], plan = !!all.automox;      // v4.66 every row, finished tickets too
+          const T0 = Object.keys(st0.facets.team).sort()[0], A0 = Object.keys(st0.facets.assignee).find(x => !x.startsWith('–'));
+          const combos = [{}, { p: ['P1'] }, { p: ['P1', 'P2'], due: ['✖ Overdue'] }, { exploited: ['⚑ Known exploited (CISA KEV)', '⚑ Exploited (threat intel)'] }, { automox: ['By hand'] }, { due: ['Later', 'No due date'], automox: ['⟳ Automox will patch'] },
+                          { kind: ['End of life', 'Machine ticket'] }, { team: [T0] }, { tstatus: ['Verified', 'Cancelled'] }, { tstatus: ['Open', 'Verified'], p: ['P1', 'P2', 'P5'] }, ...(A0 ? [{ assignee: [A0] }] : []), { track: ['● Fully tracked'], team: [T0] }];
+          if (!everySt.some(x => ['Verified', 'Cancelled', 'Risk accepted'].includes(x))) bad.push('no finished ticket in the fixture: the closed-ticket rule is not tested');
           for (const f of combos) {
-            UI._wc = null; const w = await UI.qWork({ shown: 2000, f });
+            UI._wc = null; const w = await UI.qWork({ shown: 5000, f, tix: true });
             const mine = UI.wFilter(all.rows, Object.fromEntries(Object.entries(f).map(([k, v]) => [k, { vals: v }])), all.at, plan);
             const a = w.rows.map(x => x.key).join(), b = mine.rows.map(x => x.key).join();
             if (a !== b) bad.push(`${JSON.stringify(f)}: server ${w.rows.length} rows, page ${mine.rows.length}`);
@@ -161,10 +168,10 @@
           if (!document.querySelector('#page button.pcard.on')) bad.push('P1 card not marked');
           UI.wCard(1); await new Promise(r => setTimeout(r, 300)); await UI.render();
           if (Object.keys(UI.mfAll().work).length) bad.push('P1 card did not switch off');
-          if (document.querySelectorAll('#page th .fbtn').length !== 5) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾ filters');      // v4.65 + Tracking
+          if (document.querySelectorAll('#page th .fbtn').length !== 10) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾ filters');      // v4.66 + Kind, Team, Ticket, Assignee, Ticket status
           if (/Known exploited only|Overdue only/.test(document.getElementById('page').innerText)) bad.push('old filter bar still there');
-          out.workFilters = bad.length ? bad.join('; ') : `ok (${combos.length} filter sets, ${all.rows.length} fixes)`;
-        }
+          out.workFilters = bad.length ? bad.join('; ') : `ok (${combos.length} filter sets, ${all.rows.length} rows, ${all.rows.filter(r => r.closedOnly).length} finished ticket)`;
+        } finally { if (tk0) { await RemediationService.update({ ...RemediationService.get(tk0.id), status: tk0st }); UI._wc = null; } }
         // v4.59 End of life report: the server's EOL software (/api/q/eol) = the classic page's way from the findings in the
         // browser; tiles, OS releases and machines to act on the same both ways; for every team; CSV whole; tile filters
         { const bad = [], sum = (E) => ({ b: [0, 1, 2, 4].map(b => E.rows.filter(x => x.life.bucket === b).length).join('/'), sw: E.sw.map(x => x.qid + ':' + [...x.assets].sort().join(',')).sort().join('|'),
@@ -223,7 +230,7 @@
             UI.inv.tab = 'rh'; await UI.openMachine(A.normalizedName); await new Promise(r => setTimeout(r, 500));
             const pg = document.getElementById('page').innerText;
             if (!/RED HAT INSIGHTS|Red Hat Insights/.test(pg) || !/Checked in today/.test(pg)) bad.push('machine page check');
-            if (!document.querySelector('[data-itab="rh"]') || document.querySelector('[data-ipanel="rh"]').hidden) bad.push('machine page tab');
+            if (!document.querySelector('[data-itab="rh"]') || !document.querySelector('[data-ipanel="rh"]') || document.querySelector('[data-ipanel="rh"]').hidden) bad.push('machine page tab');
             if (!/RHSA-2099:0001/.test(document.querySelector('[data-ipanel="rh"]').innerText)) bad.push('advisory not listed');
             // the fix page: the advisory per machine
             const cv = mine[0], qm = (UI.data.vd && UI.data.vd.qmap) || new Map(); let qid = null; for (const [k, q] of qm) if ((q.cves || []).some(x => String(x.id || x).toUpperCase() === cv)) { qid = k; break; }
@@ -304,30 +311,27 @@
         { const bad = [], L = RemediationService.list(), O = L.filter(t => RemediationService.isOpen(t)), month = new Date().toISOString().slice(0, 7);
           const want = { overdue: O.filter(t => RemediationService.overdue(t)).length, soon: O.filter(t => t.due && EolDates.days(t.due) >= 0 && EolDates.days(t.due) <= 14).length,
                          awaiting: L.filter(t => t.status === 'Fixed, awaiting scan').length, verified: L.filter(t => t.status === 'Verified' && String(t.closedAt || '').slice(0, 7) === month).length };
-          try { const A = UI.mfAll(); delete A.task; localStorage.removeItem('cyberview.new.mfilter'); UI.mach.f = null; } catch (e) { }
-          UI.task.view = 'all'; UI.task.sel.clear(); UI.view = 'tasks'; await UI.render();
-          const rows = () => document.querySelectorAll('#page tbody tr.click').length;
-          if (rows() !== O.length) bad.push(`opens with ${rows()} rows, ${O.length} open tasks`);
-          const tiles = [...document.querySelectorAll('#page .pcard')].map(b => +b.querySelector('.mono').textContent.replace(/,/g, ''));
-          if (JSON.stringify(tiles) !== JSON.stringify([want.overdue, want.soon, want.awaiting, want.verified])) bad.push(`tiles ${tiles} want ${Object.values(want)}`);
-          UI.taskTile('overdue'); await new Promise(r => setTimeout(r, 300)); await UI.render();
-          if (rows() !== want.overdue) bad.push(`Overdue tile lists ${rows()} of ${want.overdue}`);
-          UI.taskTile('overdue'); await new Promise(r => setTimeout(r, 300)); await UI.render();
-          UI.mfSet('task', 'status', null); await new Promise(r => setTimeout(r, 300)); await UI.render();
-          if (rows() !== L.length) bad.push(`all statuses: ${rows()} of ${L.length}`);
-          if (document.querySelectorAll('#page th .fbtn').length !== 9) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾');
-          // v4.59 a ▾ list keeps every value even when the other filters leave no row (it came up empty before)
-          UI.mfSet('task', 'status', { vals: ['Cancelled'] }); await new Promise(r => setTimeout(r, 200)); await UI.render();
-          UI.mfOpen('task', 'team', document.querySelector('#page th:nth-child(4) .fbtn') || document.body);
-          const teamVals = document.querySelectorAll('#mfpop .vals label').length; UI.mfClose();
-          if (teamVals !== new Set(L.map(t => t.team || 'Unknown')).size) bad.push(`Team ▾ shows ${teamVals} values with no row left`);
-          UI.mfOpen('task', 'status', document.querySelector('#page th:nth-child(3) .fbtn') || document.body);
-          const stVals = document.querySelectorAll('#mfpop .vals label').length; UI.mfClose();
-          if (stVals < RemediationService.STATUSES.length) bad.push(`Status ▾ shows ${stVals} of ${RemediationService.STATUSES.length} statuses`);
-          UI.mfSet('task', 'status', null); await new Promise(r => setTimeout(r, 200)); await UI.render();
-          { const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.taskCsv(); } finally { UI.download = dl; }
-            const n = got[0] ? got[0].replace(/^\ufeff/, '').trim().split(/\r?\n/).length - 1 : -1; if (n !== L.length) bad.push(`CSV ${n} of ${L.length}`); }
-          const tm = L[0] && L[0].team; if (tm) { UI.team = tm; UI.task.view = 'team'; await UI.render(); if (rows() !== L.filter(t => t.team === tm).length) bad.push(`${tm}'s view ${rows()}`); UI.team = 'ALL'; UI.task.view = 'all'; }
+          // v4.66 no Tasks page: every ticket is on the one Work list. Open tickets are on their fix's row or a row of their own;
+          // finished ones show when Ticket status ticks a closed status; #tasks opens the Work list with My tickets
+          try { localStorage.removeItem('cyberview.new.mfilter'); UI.mach.f = null; } catch (e) { }
+          UI.team = 'ALL'; UI._wc = null;
+          { const w0 = await UI.qWork({ shown: 0, tix: true }), got = new Set(Object.keys(w0.facets.ticket));
+            const miss = O.filter(t => !got.has(String(t.id))); if (miss.length) bad.push(`${miss.length} open tickets not on the Work list: ${miss.slice(0, 3).map(t => t.id).join(', ')}`);
+            const C = L.filter(t => !RemediationService.isOpen(t) || ['Verified', 'Cancelled', 'Risk accepted'].includes(t.status));
+            const wc = await UI.qWork({ shown: 5000, tix: true, f: { tstatus: ['Verified', 'Cancelled', 'Risk accepted'] } });
+            if (wc.filtered !== C.length || wc.rows.some(r => !r.closedOnly)) bad.push(`finished tickets: ${wc.filtered} rows, ${C.length} finished tickets`);
+            if (w0.rows.length || w0.filtered && (await UI.qWork({ shown: 5000, tix: true })).rows.some(r => r.closedOnly)) bad.push('a finished ticket shows without the Ticket status filter'); }
+          UI.view = 'work'; await UI.render();
+          if (/Tasks/.test(document.getElementById('steps').innerText)) bad.push('Tasks still in the bar');
+          { const tr = [...document.querySelectorAll('#page tbody tr.click')].find(r => /^t:/.test(r.dataset.k));
+            if (O.some(t => !UI.taskQids(t).length) && !tr) bad.push('no ticket row on the first page');
+            if (tr && !/UI\.openTask/.test(tr.getAttribute('onclick'))) bad.push('a ticket row does not open its ticket'); }
+          location.hash = 'tasks'; await new Promise(r => setTimeout(r, 1500));
+          if (location.hash !== '#work') bad.push('#tasks left the address at ' + location.hash);
+          if (UI.view !== 'work' || (RemediationService.me() && !(UI.mfAll().work.assignee || { vals: [] }).vals.includes(RemediationService.me()))) bad.push(`#tasks opens ${UI.view} with ${JSON.stringify(UI.mfAll().work)}`);
+          UI.mfClear('work'); await new Promise(r => setTimeout(r, 1500));
+          { const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.ticketsCsv(); } finally { UI.download = dl; }
+            const n = got[0] ? got[0].replace(/^\ufeff/, '').trim().split(/\r?\n/).length - 1 : -1; if (n !== L.length) bad.push(`Tickets CSV ${n} of ${L.length}`); }
           if (L[0]) { await UI.openTask(L[0].id); const pt = document.getElementById('page').innerText, pr = RemediationService.progress(L[0]);
             if (!location.hash.startsWith('#task/') || !new RegExp('Machines \\(' + pr.total + '\\)').test(pt)) bad.push('task page: ' + pt.slice(0, 120));
             if (UI.canEdit && document.querySelectorAll('#page .tk-state').length + document.querySelectorAll('#page td .small').length < 1) bad.push('no machine states');
@@ -376,27 +380,29 @@
                   UI.fixTabGo('mach'); await UI.openTask(Lq.id); await new Promise(r => setTimeout(r, 300));
                   if (!/PRIORITY/i.test(hd) || !/AUTOMOX/i.test(hd)) bad.push('no Priority/Automox columns');
                 } else if (!how || !/QID/.test(how.textContent)) bad.push('task How to fix: no catalogue text');
-                if (U) { UI.fixTabGo('act'); if (P('act').hidden || !P('mach').hidden || !document.getElementById('tk-comment') === UI.canEdit) bad.push('tab switch'); UI.fixTabGo('mach'); }
+                if (U) { UI.fixTabGo('act'); if (!P('act') || !P('mach')) bad.push(`ticket tabs missing on ${location.hash}: ${document.getElementById('page').innerText.slice(0, 200)}`); else if (P('act').hidden || !P('mach').hidden || !document.getElementById('tk-comment') === UI.canEdit) bad.push('tab switch'); UI.fixTabGo('mach'); }
                 else { UI.taskTabGo('talk'); if (document.querySelector('[data-tpanel=talk]').hidden || !document.querySelector('[data-tpanel=mach]').hidden) bad.push('tab switch'); UI.taskTabGo('mach'); }
               } finally { window.fetch = f0; }
             } }
           UI.mfClear('task'); try { localStorage.removeItem('cyberview.new.mfilter'); UI.mach.f = null; } catch (e) { }
           UI.go('work'); await new Promise(r => setTimeout(r, 300));
           // v4.65 the Work list's Tracking column and views (All open / Not tracked / Mine / Overdue)
-          { UI.team = 'ALL'; UI.wView('all'); await new Promise(r => setTimeout(r, 300)); await UI.render();
+          { UI.team = 'ALL'; UI.wShort('all'); await new Promise(r => setTimeout(r, 300)); await UI.render();
             const hd = [...document.querySelectorAll('#page thead')].map(x => x.innerText).join(' ');
             if (!/TRACKING/i.test(hd)) bad.push('Work list has no Tracking column');
-            if ([...document.querySelectorAll('#page .seg button')].map(b => b.textContent.trim()).join('|') !== 'All open|○ Not tracked|● Mine|✖ Overdue') bad.push('Work list views');
+            if (!/^● My tickets\|Tickets \(all teams\)\|○ Nobody has picked up\|✖ Overdue\|Everything open$/.test([...document.querySelectorAll('#page [aria-label^="Shortcuts"] button')].map(b => b.textContent.trim()).join('|'))) bad.push('Work list shortcuts: ' + [...document.querySelectorAll('#page [aria-label^="Shortcuts"] button')].map(b => b.textContent.trim()).join('|'));
+            for (const h of ['KIND', 'TEAM', 'TICKET', 'ASSIGNEE', 'TICKET STATUS']) if (!new RegExp(h, 'i').test(hd)) bad.push('Work list has no ' + h + ' column');
             const openT = L.filter(t => !['Verified', 'Cancelled', 'Risk accepted'].includes(t.status) && UI.taskQids(t).length);
             const trackedCells = [...document.querySelectorAll('#page tbody tr.click')].filter(r => /TASK-\d+/.test(r.textContent)).length;
             if (openT.length && !trackedCells) bad.push('no Work list row names a ticket');
-            UI.wView('untracked'); await new Promise(r => setTimeout(r, 300)); await UI.render();
+            UI.wShort('free'); await new Promise(r => setTimeout(r, 300)); await UI.render();
             if ([...document.querySelectorAll('#page tbody tr.click')].some(r => /● Fully tracked/.test(r.textContent) || (/TASK-\d+/.test(r.textContent) && !/in no ticket/.test(r.textContent)))) bad.push('Not tracked view shows a fully tracked fix');
-            UI.wView('mine'); await new Promise(r => setTimeout(r, 300)); await UI.render();
+            UI.wShort('mine'); await new Promise(r => setTimeout(r, 300)); await UI.render();
+            if (UI.wShortNow() !== 'mine' || !document.querySelector('#page [aria-label^="Shortcuts"] button.primary')) bad.push('My tickets button not marked');
             const mine = [...document.querySelectorAll('#page tbody tr.click')];
             if (mine.some(r => !/● you/.test(r.textContent))) bad.push('Mine shows a fix without a ticket of mine');
             if (mine.length && !mine.every(r => /UI\.openTask/.test(r.getAttribute('onclick')))) bad.push('Mine rows do not open my ticket');
-            UI.wView('all'); await UI.render(); }
+            UI.wShort('all'); await UI.render(); }
           out.tasks = bad.length ? bad.join('; ') : `ok (${L.length} tasks, ${O.length} open, tiles ${Object.values(want).join('/')})`;
         }
         // the panels and the CSV, from the server

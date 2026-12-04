@@ -35,7 +35,7 @@ document.getElementById('f').addEventListener('submit', async (e) => {
   b.disabled = true; err.textContent = '';
   try {
     // v4.39: the API is at the site root, also when this form is shown at /new/ or /classic/
-    const r = await fetch(location.pathname.replace(/[^/]*$/, '').replace(/\/(new|classic)\/$/, '/') + 'api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'portal' },
+    const r = await fetch(location.pathname.replace(/[^/]*$/, '').replace(/\/(new|classic|prototype)\/$/, '/') + 'api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'portal' },
       body: JSON.stringify({ username: document.getElementById('u').value.trim(), password: document.getElementById('p').value }) });
     if (r.ok) { location.reload(); return; }
     let j = {}; try { j = await r.json(); } catch (x) {}

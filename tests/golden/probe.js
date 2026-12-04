@@ -172,6 +172,30 @@
           if (/Known exploited only|Overdue only/.test(document.getElementById('page').innerText)) bad.push('old filter bar still there');
           out.workFilters = bad.length ? bad.join('; ') : `ok (${combos.length} filter sets, ${all.rows.length} rows, ${all.rows.filter(r => r.closedOnly).length} finished ticket)`;
         } finally { if (tk0) { await RemediationService.update({ ...RemediationService.get(tk0.id), status: tk0st }); UI._wc = null; } }
+        // v4.68 every list filterable: the shared helper on a small list (▾ values and counts, a filter, the search, chips,
+        // Clear all, the CSV of every matching row, and that a change redraws only the list, not the page)
+        { const bad = [], host = document.createElement('div'); document.getElementById('page').appendChild(host);
+          const rows = [{ n: 'alpha1', t: 'X' }, { n: 'beta2', t: 'Y' }, { n: 'gamma3', t: 'X' }, { n: 'beta4', t: 'X' }];
+          const o = { rows, noun: 'machines', find: (r) => r.n, heads: [{ k: 'm' }, { k: 't' }], label: { m: 'Machine', t: 'Team' }, text: ['m'],
+                      col: (k, r) => k === 'm' ? r.n : r.t, row: (r) => `<tr class="click"><td>${r.n}</td><td>${r.t}</td></tr>` };
+          const n = () => host.querySelectorAll('tbody tr.click').length, mark = document.createElement('i'); mark.id = 'gl-keep'; host.appendChild(mark);
+          try {
+            host.innerHTML = UI.glTable('gtest', o); host.appendChild(mark); UI.glClear('gtest');
+            if (n() !== 4 || host.querySelectorAll('th .fbtn').length !== 2) bad.push(`starts with ${n()} rows, ${host.querySelectorAll('th .fbtn').length} ▾`);
+            UI.mfOpen('gtest', 't', host.querySelector('th:nth-child(2) .fbtn')); const vals = [...document.querySelectorAll('#mfpop .vals label')].map(l => l.innerText.replace(/\s+/g, ' ').trim()).join('|'); UI.mfClose();
+            if (vals !== 'X 3|Y 1') bad.push('Team ▾ lists ' + vals);
+            UI.mfSet('gtest', 't', { vals: ['X'] });
+            if (n() !== 3 || !host.querySelector('.fchips') || !document.getElementById('gl-keep')) bad.push(`Team X: ${n()} rows, chips ${!!host.querySelector('.fchips')}, page kept ${!!document.getElementById('gl-keep')}`);
+            UI.glSetQ('gtest', 'beta'); await new Promise(r => setTimeout(r, 400));
+            if (n() !== 1) bad.push(`search beta + Team X: ${n()} rows`);
+            const got = []; const dl = UI.download; UI.download = (nm, t) => got.push(t); try { UI.glCsv('gtest'); } finally { UI.download = dl; }
+            if (!got[0] || got[0].replace(/^﻿/, '').trim().split(/\r?\n/).length !== 2) bad.push('CSV: ' + JSON.stringify(got[0]));
+            UI.glClear('gtest'); if (n() !== 4 || host.querySelector('.fchips')) bad.push(`Clear all: ${n()} rows`);
+            UI.glShown.gtest = 0; o.limit = 2; host.innerHTML = UI.glTable('gtest', o);
+            if (n() !== 2 || !/Show 2 more/.test(host.innerText)) bad.push(`limit 2: ${n()} rows`);
+          } catch (e) { bad.push('error ' + e.message); } finally { UI.glClear('gtest'); host.remove(); delete UI.GL.gtest; }
+          out.everyList = bad.length ? bad.join('; ') : 'ok';
+        }
         // v4.59 End of life report: the server's EOL software (/api/q/eol) = the classic page's way from the findings in the
         // browser; tiles, OS releases and machines to act on the same both ways; for every team; CSV whole; tile filters
         { const bad = [], sum = (E) => ({ b: [0, 1, 2, 4].map(b => E.rows.filter(x => x.life.bucket === b).length).join('/'), sw: E.sw.map(x => x.qid + ':' + [...x.assets].sort().join(',')).sort().join('|'),
@@ -184,7 +208,7 @@
           window._eolSum = sum;
           UI.team = 'ALL'; try { UI.mfAll().eol = {}; } catch (e) { } UI.view = 'eol'; await UI.render();
           const E = UI._eol, act = E.rows.filter(x => UI.ecol('problem', x) !== '–');
-          if (document.querySelectorAll('#page th .fbtn').length !== 10) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾');
+          if (document.querySelectorAll('#eol-list th .fbtn').length !== 10 || document.querySelectorAll('#page th .fbtn').length !== 10 + 7 + (document.querySelector('#page th [aria-label="Filter Software (Qualys QID)"]') ? 2 : 0)) bad.push(document.querySelectorAll('#eol-list th .fbtn').length + ' ▾ on the machines, ' + document.querySelectorAll('#page th .fbtn').length + ' on the page');      // v4.68 + the OS (7) and software (2) tables
           { const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.eolCsv(); } finally { UI.download = dl; }
             const n = got[0] ? got[0].replace(/^\ufeff/, '').trim().split(/\r?\n/).length - 1 : -1; if (n !== act.length) bad.push(`CSV ${n} of ${act.length}`); }
           const W = EolDates.BUCKETS; UI.eolTile('support', [W[0].word]); await new Promise(r => setTimeout(r, 300)); await UI.render();
@@ -220,7 +244,7 @@
             if (!/Not checked in for 20 days/.test(W(B.normalizedName).checkin || '')) bad.push('row B ' + W(B.normalizedName).checkin);
             if (rows.filter(x => !x.in).length !== rhel.length - 2) bad.push('not-in count');
             if (!(UI._hj.unmatched || []).some(u => u.fqdn === 'ghost.nowhere.example')) bad.push('unmatched system not listed');
-            if (document.querySelectorAll('#page th .fbtn').length !== 7) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾');
+            if (document.querySelectorAll('#page th .fbtn').length - document.querySelectorAll('#gl-rhun th .fbtn').length !== 7 || (document.getElementById('gl-rhun') && document.querySelectorAll('#gl-rhun th .fbtn').length !== 3)) bad.push(document.querySelectorAll('#page th .fbtn').length + ' ▾');      // v4.68 + the unmatched systems (3)
             UI.rhTile('checkin', ['✖ Not registered in Insights']); await new Promise(r => setTimeout(r, 300)); await UI.render();
             if (UI._hlist.length !== rhel.length - 2) bad.push(`not-in tile lists ${UI._hlist.length}`);
             { const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.rhCsv(); } finally { UI.download = dl; }

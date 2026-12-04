@@ -354,6 +354,9 @@ async def server(url, update, user, password):
         tk = str(L.get("tasks") or "")
         print(f"  {'PASS' if tk.startswith('ok') else 'FAIL'} Tickets on the one Work list (no Tasks page): every open ticket listed, finished ones only via Ticket status, ticket rows open their ticket, #tasks, Tickets CSV, shortcuts and a ticket page ({tk})")
         ok &= tk.startswith('ok')
+        el = str(L.get("everyList") or "")
+        print(f"  {'PASS' if el == 'ok' else 'FAIL'} every list filterable: the shared ▾, search, chips, Clear all, CSV and Show more on a list, redrawing only the list ({el})")
+        ok &= el == 'ok'
         wf = str(L.get("workFilters") or "")
         print(f"  {'PASS' if wf.startswith('ok') else 'FAIL'} Work list ▾ filters: server = page, P cards switch on and off, the old filter bar gone ({wf})")
         ok &= wf.startswith('ok')

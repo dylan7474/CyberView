@@ -378,7 +378,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.66.0"></script>
+<script src="app.js?v=4.67.0"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -568,7 +568,7 @@ class PriorityModel {
 const insights = { isRhel: (os) => /red\s*hat|\brhel\b/i.test(String(os || '')) };
 const UI = {
     view: 'work', arg: '', _hist: [], _skipHash: null, taskTab: (() => { try { return localStorage.getItem('cyberview.new.tasktab') || 'mach'; } catch (e) { return 'mach'; } })(), fixTab: (() => { try { return localStorage.getItem('cyberview.new.fixtab') || 'mach'; } catch (e) { return 'mach'; } })(), team: 'ALL', M: null, saved: null, data: null, stale: false, seq: 0,
-    work: { p: 'ALL', kev: false, overdue: false, q: '', shown: 40, open: new Set(), fam: true },
+    work: { p: 'ALL', kev: false, overdue: false, q: '', shown: 40, open: new Set(), fam: true, sel: new Set() },
     mach: { tab: 'needs', quick: 'all', q: '', seen: 'ALL', sel: new Set(), qsel: new Set(), f: null, shown: 150 },
     get canEdit() { const me = StorageService.me; return !(me && me.role === 'viewer'); },
 
@@ -2384,10 +2384,11 @@ const UI = {
         return `<span class="small nowrap">${T.untracked ? '◐ Partly tracked' : '● Fully tracked'}</span>` + (T.untracked ? `<div class="tiny">${fmtNum(T.untracked)} machine${T.untracked === 1 ? '' : 's'} in no ticket</div>` : '');
     },
     ticketCells(g) {
-        const T = (g.trk && g.trk.tasks) || [], me = RemediationService.me(), none = '<span class="muted">–</span>';
+        const T = (g.trk && g.trk.tasks) || [], me = RemediationService.me(), none = '<span class="muted">–</span>', can = this.canEdit, S = this.work.sel;
         if (!T.length) return `<td>${none}</td><td>${none}</td><td>${none}</td>`;
         const line = (x) => `<div class="small nowrap" style="min-height:2.6em">${x}</div>`;
-        return `<td>${T.map(t => line(`<strong class="mono">${esc(t.id)}</strong><div class="tiny muted">${fmtNum(t.done)} of ${fmtNum(t.n)} done</div>`)).join('')}</td>`
+        const box = (t) => can ? `<input type="checkbox" class="tk-pick" data-id="${esc(t.id)}" aria-label="Tick ${esc(t.id)} to change it with others" ${S.has(String(t.id)) ? 'checked' : ''} onclick="event.stopPropagation()" onchange="UI.tkTick(this.dataset.id, this.checked)"> ` : '';
+        return `<td>${T.map(t => line(`<label class="nowrap" onclick="event.stopPropagation()">${box(t)}<strong class="mono">${esc(t.id)}</strong></label><div class="tiny muted">${fmtNum(t.done)} of ${fmtNum(t.n)} done</div>`)).join('')}</td>`
             + `<td>${T.map(t => line(t.assignee ? (t.assignee === me ? '<strong>● you</strong>' : esc(t.assignee)) : '<span class="muted">– unassigned</span>')).join('')}</td>`
             + `<td>${T.map(t => line(this.taskStatus(t.status || 'Open'))).join('')}</td>`;
     },
@@ -2483,12 +2484,45 @@ const UI = {
                     <label class="small row" style="gap:5px" title="Updates for the same product (a monthly rollup, a browser, a kernel) as one row: install the newest and the older ones usually close too"><input type="checkbox" ${W.fam !== false ? 'checked' : ''} onchange="UI.work.fam=this.checked; UI.work.shown=40; UI.render()"> Group updates for the same product</label></div>
                 <input class="in" type="search" placeholder="Search fix, CVE, QID, machine or ticket…" value="${esc(W.q)}" oninput="UI.work.q=this.value; clearTimeout(UI._wt); UI._wt=setTimeout(()=>UI.render(), 250)" aria-label="Search the work list"></div>
             ${chips ? `<div class="fchips">${chips}<button class="linkbtn small" onclick="UI.mfClear('work')">Clear all filters</button></div>` : ''}
+            <div class="pad" style="padding-top:0;padding-bottom:0">${await this.tkBar()}</div>
             <div class="scroll"><table class="tbl"><thead><tr>${th('p')}${th('kind')}<th class="nowrap">Fix <span class="tiny muted">·</span> ${th('exploited', 'exploited', '').replace(/^<th class="nowrap">|<\/th>$/g, '')}</th>${th('team')}<th style="text-align:right">Machines</th>${th('due')}${th('automox', 'Automox', ' hide-sm')}${th('track')}${th('ticket')}${th('assignee')}${th('tstatus')}<th></th></tr></thead>
                 <tbody>${rowsHTML || `<tr><td colspan="12" class="empty">${chips ? 'Nothing matches these filters.' + (WF.assignee ? ' (Finished tickets show when you tick Verified, Cancelled or Risk accepted in Ticket status.)' : '') : 'Nothing matches. ✓'}</td></tr>`}</tbody></table></div>
             ${nShown > shown.length ? `<div class="pad row between"><span class="small muted">Showing ${fmtNum(shown.length)} of ${fmtNum(nShown)} rows</span><button class="btn" onclick="UI.work.shown += 40; UI.render()">Show 40 more</button></div>` : `<p class="pad small muted" style="margin:0">${fmtNum(nShown)} row${nShown === 1 ? '' : 's'} · risk-accepted machines and findings are left out, as in the classic site's official numbers · finished tickets show when you tick a closed status in Ticket status ▾.</p>`}</div>`;
     },
     // v4.66 every ticket (open and closed) as CSV, from the Work list (the Tasks page's export)
     ticketsCsv() { this._tlist = RemediationService.list().slice(); return this.taskCsv(); },
+    // v4.67 bulk ticket editing on the Work list (the Tasks page's): tick tickets in the Ticket column (ticks stay while you
+    // change filters), then change their status, assignee or due date together
+    tkTick(id, on) { if (on) this.work.sel.add(String(id)); else this.work.sel.delete(String(id)); this.render(); },
+    tkTickAll() {          // every ticket in the filtered list (not only the rows on screen): the server's Ticket counts
+        const WF = this.mfAll().work, only = WF.ticket && WF.ticket.vals ? new Set(WF.ticket.vals) : null;
+        Object.keys((this._wfac && this._wfac.ticket) || {}).filter(x => x !== '– No ticket' && (!only || only.has(x))).forEach(x => this.work.sel.add(x));
+        this.render();
+    },
+    async tkBulk(btn) {
+        const $ = (i) => document.getElementById(i), st = $('tb-status').value, as = $('tb-assignee') ? $('tb-assignee').value : '', due = $('tb-due').value;
+        if (!st && !as && !due) { $('tb-msg').innerHTML = '<span class="st warn">⚠ Pick a status, an assignee or a due date first.</span>'; return; }
+        btn.disabled = true; const errs = []; let ok = 0;
+        for (const id of [...this.work.sel]) {
+            const t = RemediationService.get(id); if (!t) { errs.push(`${id}: not found`); continue; }
+            const n = { ...t }; if (st) n.status = st; if (as) n.assignee = as === '__none' ? '' : as; if (due) n.due = due;
+            try { await RemediationService.update(n); ok++; } catch (e) { errs.push(`${id}: ${e.message}`); }
+        }
+        this.work.sel.clear(); this._wc = null; await this.render();
+        StorageService.toast(`${fmtNum(ok)} ticket${ok === 1 ? '' : 's'} updated${errs.length ? '; not saved: ' + errs.join('; ') : ''}`);
+    },
+    async tkBar() {
+        if (!this.canEdit) return '';
+        const S = this.work.sel, nAll = Object.keys((this._wfac && this._wfac.ticket) || {}).filter(x => x !== '– No ticket').length;
+        if (!S.size) return nAll ? `<p class="tiny muted mb">Tick tickets in the Ticket column to change their status, assignee or due date together, or <button class="linkbtn" onclick="UI.tkTickAll()">tick all ${fmtNum(nAll)} tickets in this list</button>.</p>` : '';
+        const people = await RemediationService.people().catch(() => []);
+        return `<div class="note mb row" style="gap:8px;flex-wrap:wrap" role="region" aria-label="Change the ticked tickets"><strong>${fmtNum(S.size)} ticket${S.size === 1 ? '' : 's'} ticked:</strong>
+            <span class="tiny muted mono">${esc([...S].slice(0, 6).join(', '))}${S.size > 6 ? ' …' : ''}</span>
+            <select id="tb-status" class="in" aria-label="New status"><option value="">Status…</option>${RemediationService.STATUSES.map(x => `<option>${esc(x)}</option>`).join('')}</select>
+            ${people.length ? `<select id="tb-assignee" class="in" aria-label="New assignee"><option value="">Assignee…</option><option value="__none">Unassigned</option>${people.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select>` : ''}
+            <label class="small">Due <input id="tb-due" class="in" type="date"></label>
+            <button class="btn sm primary" onclick="UI.tkBulk(this)">Apply to ${fmtNum(S.size)}</button>${nAll > S.size ? `<button class="btn sm" onclick="UI.tkTickAll()">Tick all ${fmtNum(nAll)} in this list</button>` : ''}<button class="btn sm" onclick="UI.work.sel.clear(); UI.render()">Untick all</button><span id="tb-msg" class="small"></span></div>`;
+    },
     // =========================================================================================================
     // The side panel: HOW TO FIX a fix (or a family of updates), and a MACHINE with everything open on it.
     // Same data and rules as the classic fix and machine pages (vendor solution, Automox per machine, Red Hat,

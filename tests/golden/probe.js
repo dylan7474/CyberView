@@ -332,6 +332,20 @@
           UI.mfClear('work'); await new Promise(r => setTimeout(r, 1500));
           { const got = []; const dl = UI.download; UI.download = (n, t) => got.push(t); try { UI.ticketsCsv(); } finally { UI.download = dl; }
             const n = got[0] ? got[0].replace(/^\ufeff/, '').trim().split(/\r?\n/).length - 1 : -1; if (n !== L.length) bad.push(`Tickets CSV ${n} of ${L.length}`); }
+          // v4.67 bulk ticket editing on the Work list: tick two tickets, change their due date together, tick all = every open ticket
+          if (UI.canEdit && O.length >= 2) { const ids = O.slice(0, 2).map(t => String(t.id)), old = ids.map(id => ({ ...RemediationService.get(id) }));
+            try {
+              UI.work.sel.clear(); UI.view = 'work'; await UI.render();
+              if (document.querySelectorAll('#page .tk-pick').length < 1) bad.push('no tick boxes in the Ticket column');
+              ids.forEach(id => UI.work.sel.add(id)); await UI.render();
+              const bar = document.querySelector('#page [aria-label="Change the ticked tickets"]');
+              if (!bar || !/2 tickets ticked/.test(bar.innerText)) bad.push('no bulk bar for 2 ticked: ' + (bar ? bar.innerText.slice(0, 80) : 'none'));
+              else { document.getElementById('tb-due').value = '2031-01-02'; await UI.tkBulk(bar.querySelector('.btn.primary'));
+                const miss = ids.filter(id => (RemediationService.get(id) || {}).due !== '2031-01-02'); if (miss.length) bad.push('bulk due not saved on ' + miss.join(', '));
+                if (UI.work.sel.size) bad.push('ticks not cleared after Apply'); }
+              UI.tkTickAll(); await new Promise(r => setTimeout(r, 300));
+              if (UI.work.sel.size !== O.length) bad.push(`tick all: ${UI.work.sel.size} of ${O.length} open tickets`);
+            } finally { UI.work.sel.clear(); for (const t of old) await RemediationService.update({ ...RemediationService.get(t.id), due: t.due }); UI._wc = null; await UI.render(); } }
           if (L[0]) { await UI.openTask(L[0].id); const pt = document.getElementById('page').innerText, pr = RemediationService.progress(L[0]);
             if (!location.hash.startsWith('#task/') || !new RegExp('Machines \\(' + pr.total + '\\)').test(pt)) bad.push('task page: ' + pt.slice(0, 120));
             if (UI.canEdit && document.querySelectorAll('#page .tk-state').length + document.querySelectorAll('#page td .small').length < 1) bad.push('no machine states');

@@ -37,7 +37,7 @@ import relational
 import rules
 import work
 
-VERSION = "4.66.0"
+VERSION = "4.67.0"
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", "/app/static"))
 COOKIE = "portal_session"
 SESSION_IDLE = timedelta(hours=12)

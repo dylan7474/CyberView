@@ -378,7 +378,7 @@ details.tv th:first-child, details.tv td:first-child { text-align: left; }
 
 <div id="drawer" class="drawer hidden" onclick="if (event.target === this) UI.closeDrawer()"><div class="panel" id="drawer-panel" role="dialog" aria-modal="true" aria-label="Details"></div></div>
 
-<script src="app.js?v=4.68.1"></script>
+<script src="app.js?v=4.68.2"></script>
 <script>
 // Phosphor Icons 2.1.1 (MIT licence, phosphoricons.com): only the icons this page uses, inline, so they show without the internet.
 // d- = duotone (large), b- = bold (small). Drawn as inline SVG (not <use href="#...">, which <base href="../"> would point at the wrong page).
@@ -3205,11 +3205,11 @@ const UI = {
     evBar(kind, arg) {
         const e = this.ev[kind + ':' + arg], k = esc(JSON.stringify(arg));
         if (!e || e.quiet || (e.stored && !Object.keys(e.by || {}).length)) return `<button class="btn primary" onclick="UI.evLoad('${kind}', ${k}, 0)" title="Ask Qualys what it found for each open finding: installed version, file path, registry value. Read-only.">${ic('b-magnifying-glass')} Show Qualys evidence</button>`;
-        if (e.loading) return `<span class="small" role="status">⟳ Asking Qualys…${kind === 'q' ? ' (up to a minute for a fix on many machines)' : ''}</span>`;
-        if (e.error) return `<span class="small" role="alert"><span class="st bad">✖ ${esc(e.error)}</span> <button class="linkbtn small" onclick="UI.evLoad('${kind}', ${k}, 0)">Try again</button></span>`;
-        if (e.stored) return `<span class="tiny muted" title="Kept from an earlier look-up (by anyone); each finding shows when it was taken">✓ Qualys evidence kept, newest ${esc(new Date(e.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span><button class="linkbtn small" onclick="UI.evLoad('${kind}', ${k}, 1)">${ic('b-arrows-clockwise')} Ask Qualys now</button>`;
+        if (e.loading) return `<span class="btn primary" role="status" aria-disabled="true" style="opacity:.75;cursor:wait">⟳ Asking Qualys…${kind === 'q' ? ' (up to a minute for a fix on many machines)' : ''}</span>`;
+        if (e.error) return `<span class="small" role="alert"><span class="st bad">✖ ${esc(e.error)}</span> <button class="btn primary" onclick="UI.evLoad('${kind}', ${k}, 0)">${ic('b-magnifying-glass')} Try Qualys again</button></span>`;
+        if (e.stored) return `<span class="tiny muted" title="Kept from an earlier look-up (by anyone); each finding shows when it was taken">✓ Qualys evidence kept, newest ${esc(new Date(e.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</span><button class="btn primary" onclick="UI.evLoad('${kind}', ${k}, 1)" title="Ask Qualys now for fresh evidence on every machine (read-only)">${ic('b-magnifying-glass')} Ask Qualys now</button>`;
         const t = new Date(e.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-        return `<span class="tiny muted" title="Evidence is as of each machine's last Qualys scan">✓ Qualys evidence from ${t}${e.cached ? ' (kept)' : ''}${e.more ? ' · first 1,000 machines' : ''}</span><button class="linkbtn small" onclick="UI.evLoad('${kind}', ${k}, 1)" title="Ask Qualys again (when the answer is over 10 minutes old)">Refresh</button>`;
+        return `<span class="tiny muted" title="Evidence is as of each machine's last Qualys scan">✓ Qualys evidence from ${t}${e.cached ? ' (kept)' : ''}${e.more ? ' · first 1,000 machines' : ''}</span><button class="btn primary" onclick="UI.evLoad('${kind}', ${k}, 1)" title="Ask Qualys again (when the answer is over 10 minutes old)">${ic('b-arrows-clockwise')} Ask Qualys again</button>`;
     },
     async evLoad(kind, arg, refresh, stored) {
         const key = kind + ':' + arg; if (!stored) { this.ev[key] = { loading: true }; this.evRepaint(kind); }
